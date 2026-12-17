@@ -284,17 +284,18 @@ public class ListenBrainzPlaylistsTests
     }
 
     [Fact]
-    public async Task GetPlaylists_UsernameParameter_ListsThatUsersPlaylists()
+    public async Task GetPlaylists_UsernameParameter_DoesNotShowAnotherUsersPlaylists()
     {
-        _navidrome.Respond("rest/getPlaylists", Ok("""
-            "playlists":{}
-            """));
+        const string body = """{"subsonic-response":{"status":"ok","version":"1.16.1","playlists":{}}}""";
+        _navidrome.Respond("rest/getPlaylists", body);
         var service = StoredService();
+        var controller = Controller("?u=tggl&username=admin&f=json", service);
+        controller.ControllerContext.HttpContext.Request.Path = "/rest/getPlaylists.view";
+        controller.ControllerContext.HttpContext.Request.Method = "GET";
 
-        var result = await Controller("?u=tggl&username=admin&f=json", service).GetPlaylists();
+        var result = await controller.GetPlaylists();
 
-        var playlists = Json(result).GetProperty("playlists").GetProperty("playlist");
-        Assert.Equal(ExplorationId, Assert.Single(playlists.EnumerateArray()).GetProperty("id").GetString());
+        Assert.Equal(body, System.Text.Encoding.UTF8.GetString(Assert.IsType<FileContentResult>(result).FileContents));
     }
 
     [Fact]

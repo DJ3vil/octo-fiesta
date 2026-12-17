@@ -15,8 +15,9 @@ namespace octo_fiesta.Controllers;
 public partial class SubsonicController
 {
     /// <summary>
-    /// The Subsonic server's playlists, with the ListenBrainz playlists of the user they are
-    /// asked for (the "username" parameter, or the user asking) in front.
+    /// The Subsonic server's playlists, with the ListenBrainz playlists of the user asking in
+    /// front. They are never listed for another user (the "username" parameter), since whether
+    /// the user asking may see them is the Subsonic server's to decide.
     /// </summary>
     [HttpGet, HttpPost]
     [Route("rest/getPlaylists")]
@@ -24,10 +25,11 @@ public partial class SubsonicController
     public async Task<IActionResult> GetPlaylists()
     {
         var parameters = await ExtractAllParameters();
-        var owner = parameters.GetValueOrDefault("username");
-        if (string.IsNullOrEmpty(owner))
+        var owner = parameters.GetValueOrDefault("u");
+        var username = parameters.GetValueOrDefault("username");
+        if (!string.IsNullOrEmpty(username) && !string.Equals(username, owner, StringComparison.OrdinalIgnoreCase))
         {
-            owner = parameters.GetValueOrDefault("u");
+            owner = null;
         }
 
         var listenBrainzPlaylists = _listenBrainz?.GetPlaylists(owner) ?? Array.Empty<VirtualPlaylist>();
