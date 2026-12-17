@@ -11,6 +11,7 @@ using octo_fiesta.Models.Search;
 using octo_fiesta.Models.Subsonic;
 using octo_fiesta.Services;
 using octo_fiesta.Services.Common;
+using octo_fiesta.Services.ListenBrainz;
 using octo_fiesta.Services.Local;
 using octo_fiesta.Services.Lyrics;
 using octo_fiesta.Services.Subsonic;
@@ -32,6 +33,7 @@ public partial class SubsonicController : ControllerBase
     private readonly PlaylistSyncService? _playlistSyncService;
     private readonly ILyricsService? _lyricsService;
     private readonly ExternalCoverArtService _coverArt;
+    private readonly ListenBrainzPlaylistService? _listenBrainz;
     private readonly ILogger<SubsonicController> _logger;
     private readonly IHostApplicationLifetime _hostApplicationLifetime;
 
@@ -48,7 +50,8 @@ public partial class SubsonicController : ControllerBase
         ILogger<SubsonicController> logger,
         PlaylistSyncService? playlistSyncService = null,
         ILyricsService? lyricsService = null,
-        ExternalCoverArtService? coverArt = null)
+        ExternalCoverArtService? coverArt = null,
+        ListenBrainzPlaylistService? listenBrainz = null)
     {
         _subsonicSettings = subsonicSettings.Value;
         _metadataService = metadataService;
@@ -61,6 +64,7 @@ public partial class SubsonicController : ControllerBase
         _hostApplicationLifetime = hostApplicationLifetime;
         _playlistSyncService = playlistSyncService;
         _lyricsService = lyricsService;
+        _listenBrainz = listenBrainz;
         _logger = logger;
         _coverArt = coverArt ?? new ExternalCoverArtService(metadataService,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ExternalCoverArtService>.Instance,
@@ -910,6 +914,12 @@ public partial class SubsonicController : ControllerBase
                 : _responseBuilder.CreatePlaylistAsAlbumResponse(format, playlist, tracks);
         }
 
+        // ListenBrainz playlists are only listed as playlists
+        if (PlaylistIdHelper.IsListenBrainzPlaylist(id))
+        {
+            return _responseBuilder.CreateError(format, 70, "Album not found");
+        }
+
         var (isExternal, albumProvider, _, albumExternalId) = _localLibraryService.ParseExternalId(id);
 
         if (isExternal)
@@ -1094,6 +1104,19 @@ public partial class SubsonicController : ControllerBase
         if (string.IsNullOrWhiteSpace(id))
         {
             return NotFound();
+        }
+
+        // A ListenBrainz playlist shows the cover of its first song
+        if (PlaylistIdHelper.IsListenBrainzPlaylist(id))
+        {
+            var songCover = _listenBrainz?.GetCoverArtId(id);
+            if (string.IsNullOrEmpty(songCover))
+            {
+                return NotFound();
+            }
+
+            id = songCover;
+            parameters["id"] = songCover;
         }
 
         // Check if this is a playlist cover art request
@@ -1606,6 +1629,11 @@ public partial class SubsonicController : ControllerBase
         var parameters = await ExtractAllParameters();
         var format = parameters.GetValueOrDefault("f", "xml");
 
+        if (NamesListenBrainzPlaylist(parameters, "id", "albumId"))
+        {
+            return ListenBrainzPlaylistIsReadOnly(format);
+        }
+
         var artistNotInLibrary = await ReplaceExternalArtistIdsAsync(parameters);
         if (artistNotInLibrary != null)
         {
@@ -1854,6 +1882,11 @@ public partial class SubsonicController : ControllerBase
         var parameters = await ExtractAllParameters();
         var format = parameters.GetValueOrDefault("f", "xml");
 
+        if (NamesListenBrainzPlaylist(parameters, "id", "albumId"))
+        {
+            return ListenBrainzPlaylistIsReadOnly(format);
+        }
+
         var artistNotInLibrary = await ReplaceExternalArtistIdsAsync(parameters);
         if (artistNotInLibrary != null)
         {
@@ -1925,6 +1958,11 @@ public partial class SubsonicController : ControllerBase
     public async Task<IActionResult> UpdatePlaylist()
     {
         var parameters = await ExtractAllParameters();
+        if (NamesListenBrainzPlaylist(parameters, "playlistId"))
+        {
+            return ListenBrainzPlaylistIsReadOnly(parameters.GetValueOrDefault("f", "xml"));
+        }
+
         var pending = await ReplaceExternalSongIdsAsync(parameters, "songIdToAdd");
         return await RelayPlaylistChangeAsync("rest/updatePlaylist", parameters, pending);
     }
@@ -1938,6 +1976,11 @@ public partial class SubsonicController : ControllerBase
     public async Task<IActionResult> CreatePlaylist()
     {
         var parameters = await ExtractAllParameters();
+        if (NamesListenBrainzPlaylist(parameters, "playlistId"))
+        {
+            return ListenBrainzPlaylistIsReadOnly(parameters.GetValueOrDefault("f", "xml"));
+        }
+
         var pending = await ReplaceExternalSongIdsAsync(parameters, "songId");
         return await RelayPlaylistChangeAsync("rest/createPlaylist", parameters, pending);
     }
@@ -2373,12 +2416,20 @@ public partial class SubsonicController : ControllerBase
     {
         var parameters = await ExtractAllParameters();
         var id = parameters.GetValueOrDefault("id", "");
+        var format = parameters.GetValueOrDefault("f", "xml");
+        if (PlaylistIdHelper.IsListenBrainzPlaylist(id))
+        {
+            var listenBrainzPlaylist = _listenBrainz?.GetPlaylist(id, parameters.GetValueOrDefault("u"));
+            return listenBrainzPlaylist == null
+                ? _responseBuilder.CreateError(format, 70, "Playlist not found")
+                : _responseBuilder.CreateVirtualPlaylistResponse(format, listenBrainzPlaylist);
+        }
+
         if (!PlaylistIdHelper.IsExternalPlaylist(id))
         {
             return await GenericEndpoint(Request.Path.Value!.TrimStart('/'));
         }
 
-        var format = parameters.GetValueOrDefault("f", "xml");
         var (playlist, tracks) = await LoadExternalPlaylistAsync(id);
         return playlist == null
             ? _responseBuilder.CreateError(format, 70, "Playlist not found")

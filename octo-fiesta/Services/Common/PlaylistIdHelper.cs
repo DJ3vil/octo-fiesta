@@ -64,6 +64,36 @@ public static class PlaylistIdHelper
         return $"{ExternalPrefix}{provider.ToLowerInvariant()}-{PlaylistType}-{externalId}";
     }
 
+    private const string ListenBrainzPrefix = "ext-listenbrainz-playlist-";
+
+    /// <summary>
+    /// Checks if an ID is one of the ListenBrainz playlists made up for a Subsonic user,
+    /// "ext-listenbrainz-playlist-{listenBrainzUser}.{kind}". They are not provider playlists:
+    /// <see cref="IsExternalPlaylist"/> is false for them.
+    /// </summary>
+    public static bool IsListenBrainzPlaylist(string? id) =>
+        !string.IsNullOrEmpty(id) && id.Length > ListenBrainzPrefix.Length
+        && id.StartsWith(ListenBrainzPrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Creates the ID of a ListenBrainz playlist. It stays the same from one week to the next,
+    /// so clients keep it pinned while its songs change.
+    /// </summary>
+    public static string CreateListenBrainzPlaylistId(string listenBrainzUser, string kind)
+    {
+        if (string.IsNullOrWhiteSpace(listenBrainzUser))
+        {
+            throw new ArgumentException("ListenBrainz user cannot be null or empty", nameof(listenBrainzUser));
+        }
+
+        if (string.IsNullOrWhiteSpace(kind))
+        {
+            throw new ArgumentException("Playlist kind cannot be null or empty", nameof(kind));
+        }
+
+        return $"{ListenBrainzPrefix}{listenBrainzUser}.{kind.ToLowerInvariant()}";
+    }
+
     private static bool TryParse(string? id, out string provider, out string externalId)
     {
         provider = "";

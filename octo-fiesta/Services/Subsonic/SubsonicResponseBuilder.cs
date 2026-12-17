@@ -303,6 +303,151 @@ public class SubsonicResponseBuilder
         return new ContentResult { Content = doc.ToString(), ContentType = "application/xml; charset=utf-8" };
     }
 
+    /// <summary>
+    /// Creates a getPlaylist response for a playlist octo-fiesta makes up for a user, its
+    /// library songs as the Subsonic server describes them and the provider's as external songs.
+    /// </summary>
+    public IActionResult CreateVirtualPlaylistResponse(string format, VirtualPlaylist playlist)
+    {
+        if (format == "json")
+        {
+            return CreateJsonResponse(new Dictionary<string, object>
+            {
+                ["status"] = "ok",
+                ["version"] = SubsonicVersion,
+                ["playlist"] = ConvertVirtualPlaylistToJson(playlist, withEntries: true)
+            });
+        }
+
+        return CreateXmlResponse(ConvertVirtualPlaylistToXml(playlist, XNamespace.Get(SubsonicNamespace), withEntries: true));
+    }
+
+    /// <summary>
+    /// A made-up playlist in JSON, as getPlaylists lists it or, with its entries, as getPlaylist
+    /// returns it. It is read-only (OpenSubsonic "readonly") and refreshed at "validUntil".
+    /// </summary>
+    public Dictionary<string, object> ConvertVirtualPlaylistToJson(VirtualPlaylist playlist, bool withEntries)
+    {
+        var result = new Dictionary<string, object>
+        {
+            ["id"] = playlist.Id,
+            ["name"] = playlist.Name,
+            ["comment"] = playlist.Comment ?? "",
+            ["owner"] = playlist.Owner,
+            ["public"] = false,
+            ["songCount"] = playlist.Entries.Count,
+            ["duration"] = playlist.Duration,
+            ["created"] = FormatDate(playlist.Created),
+            ["changed"] = FormatDate(playlist.Changed),
+            ["readonly"] = true
+        };
+        if (playlist.ValidUntil is { } validUntil)
+        {
+            result["validUntil"] = FormatDate(validUntil);
+        }
+        if (playlist.CoverArt is { } coverArt)
+        {
+            result["coverArt"] = coverArt;
+        }
+        if (withEntries)
+        {
+            result["entry"] = playlist.Entries
+                .Select(e => e.Library is { } song ? (object)song : ConvertSongToJson(e.External!))
+                .ToList();
+        }
+
+        return result;
+    }
+
+    /// <summary>A made-up playlist in XML, with or without its entries.</summary>
+    public XElement ConvertVirtualPlaylistToXml(VirtualPlaylist playlist, XNamespace ns, bool withEntries)
+    {
+        var element = new XElement(ns + "playlist",
+            new XAttribute("id", playlist.Id),
+            new XAttribute("name", playlist.Name),
+            new XAttribute("comment", playlist.Comment ?? ""),
+            new XAttribute("owner", playlist.Owner),
+            new XAttribute("public", "false"),
+            new XAttribute("songCount", playlist.Entries.Count),
+            new XAttribute("duration", playlist.Duration),
+            new XAttribute("created", FormatDate(playlist.Created)),
+            new XAttribute("changed", FormatDate(playlist.Changed)),
+            new XAttribute("readonly", "true"));
+        if (playlist.ValidUntil is { } validUntil)
+        {
+            element.Add(new XAttribute("validUntil", FormatDate(validUntil)));
+        }
+        if (playlist.CoverArt is { } coverArt)
+        {
+            element.Add(new XAttribute("coverArt", coverArt));
+        }
+        if (withEntries)
+        {
+            foreach (var entry in playlist.Entries)
+            {
+                var song = entry.Library is { } library
+                    ? ConvertSubsonicJsonToXml(library, ns, "entry")
+                    : ConvertSongToXml(entry.External!, ns);
+                song.Name = ns + "entry";
+                element.Add(song);
+            }
+        }
+
+        return element;
+    }
+
+    /// <summary>
+    /// Writes an item the Subsonic server described in JSON the way it writes it in XML: values
+    /// as attributes, objects as child elements, and arrays as one element per item (OpenSubsonic
+    /// "artists", "genres", "isrc", ...).
+    /// </summary>
+    public XElement ConvertSubsonicJsonToXml(JsonElement item, XNamespace ns, string elementName)
+    {
+        var element = new XElement(ns + elementName);
+        if (item.ValueKind != JsonValueKind.Object)
+        {
+            return element;
+        }
+
+        foreach (var property in item.EnumerateObject())
+        {
+            switch (property.Value.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    element.Add(ConvertSubsonicJsonToXml(property.Value, ns, property.Name));
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var value in property.Value.EnumerateArray())
+                    {
+                        element.Add(value.ValueKind == JsonValueKind.Object
+                            ? ConvertSubsonicJsonToXml(value, ns, property.Name)
+                            : new XElement(ns + property.Name, JsonScalarToString(value)));
+                    }
+                    break;
+                case JsonValueKind.Null:
+                case JsonValueKind.Undefined:
+                    break;
+                default:
+                    element.Add(new XAttribute(property.Name, JsonScalarToString(property.Value)));
+                    break;
+            }
+        }
+
+        return element;
+    }
+
+    private static string JsonScalarToString(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString() ?? "",
+        JsonValueKind.True => "true",
+        JsonValueKind.False => "false",
+        _ => value.GetRawText()
+    };
+
+    private static string FormatDate(DateTime date) =>
+        DateTime.SpecifyKind(date, date.Kind == DateTimeKind.Unspecified ? DateTimeKind.Utc : date.Kind)
+            .ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+
     public IActionResult CreatePlaylistAsAlbumResponse(string format, ExternalPlaylist playlist, List<Song> tracks)
     {
         var totalDuration = tracks.Sum(s => s.Duration ?? 0);

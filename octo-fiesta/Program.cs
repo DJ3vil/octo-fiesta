@@ -6,6 +6,7 @@ using octo_fiesta.Services.Tidal;
 using octo_fiesta.Services.Yandex;
 using octo_fiesta.Services.AppleMusic;
 using octo_fiesta.Services.YouTubeMusic;
+using octo_fiesta.Services.ListenBrainz;
 using octo_fiesta.Services.Local;
 using octo_fiesta.Services.Lyrics;
 using octo_fiesta.Services.Validation;
@@ -51,6 +52,8 @@ builder.Services.Configure<AppleMusicSettings>(
     builder.Configuration.GetSection("AppleMusic"));
 builder.Services.Configure<LyricsSettings>(
     builder.Configuration.GetSection("Lyrics"));
+builder.Services.Configure<ListenBrainzSettings>(
+    builder.Configuration.GetSection("ListenBrainz"));
 
 DownloadPathResolver.EnsureRootsExist(builder.Configuration);
 
@@ -103,6 +106,19 @@ builder.Services.AddHttpClient(octo_fiesta.Services.MusicBrainz.MusicBrainzServi
 {
     client.Timeout = TimeSpan.FromSeconds(10);
     // MusicBrainz etiquette: name the app, its version and a contact
+    var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    client.DefaultRequestHeaders.UserAgent.ParseAdd(
+        $"octo-fiesta/{version} ( https://github.com/V1ck3s/octo-fiesta )");
+});
+
+// ListenBrainz playlists (Weekly Exploration, fresh releases, ...) for the users given in
+// ListenBrainz:Users. Always registered; the refresh does nothing when no user is given.
+builder.Services.AddSingleton<ListenBrainzClient>();
+builder.Services.AddSingleton<ListenBrainzPlaylistService>();
+builder.Services.AddHostedService<ListenBrainzRefreshService>();
+builder.Services.AddHttpClient(ListenBrainzClient.HttpClientName, client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(15);
     var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     client.DefaultRequestHeaders.UserAgent.ParseAdd(
         $"octo-fiesta/{version} ( https://github.com/V1ck3s/octo-fiesta )");
