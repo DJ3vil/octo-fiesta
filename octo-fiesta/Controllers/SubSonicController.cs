@@ -1792,7 +1792,9 @@ public partial class SubsonicController : ControllerBase
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not look up starred song {Provider}:{ExternalId}", provider, externalId);
+            // Only the exception type: provider messages may carry request details
+            _logger.LogWarning("Could not check whether starred song {Provider}:{ExternalId} is an audiobook track ({Error}), treating it as music",
+                provider, externalId, ex.GetType().Name);
             return false;
         }
 

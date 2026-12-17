@@ -240,6 +240,49 @@ public class BaseDownloadServiceAudiobookTests : IDisposable
         _localLibrary.Verify(l => l.RegisterDownloadedSongAsync(It.IsAny<Song>(), path, It.IsAny<string?>()), Times.Once);
     }
 
+    [Fact]
+    public async Task DownloadSongAsync_MetadataLookupFails_BehavesAsBefore()
+    {
+        var existing = SetupTrackOnDiskWithoutMetadata("111");
+        var service = CreateService();
+
+        var path = await service.DownloadSongAsync(Provider, "111").WaitAsync(Timeout);
+
+        Assert.Equal(existing, path);
+        Assert.Empty(service.RequestedTracks);
+    }
+
+    [Fact]
+    public async Task DownloadAndStreamAsync_MetadataLookupFails_BehavesAsBefore()
+    {
+        var existing = SetupTrackOnDiskWithoutMetadata("111");
+        var service = CreateService(streamWhileDownloading: true);
+
+        var (stream, path) = await service.DownloadAndStreamAsync(Provider, "111").WaitAsync(Timeout);
+        await stream.DisposeAsync();
+
+        Assert.Equal(existing, path);
+        Assert.Empty(service.RequestedTracks);
+    }
+
+    /// <summary>
+    /// A track already in the library while the provider's metadata cannot be reached: the
+    /// audiobook check fails, and the track is treated as music.
+    /// </summary>
+    private string SetupTrackOnDiskWithoutMetadata(string id)
+    {
+        var existing = Path.Combine(_libraryPath, _artist, "Album", $"01 - Track {id}.flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(existing)!);
+        File.WriteAllBytes(existing, FlacHeader);
+        _localLibrary
+            .Setup(x => x.GetMappingForExternalSongAsync(Provider, id))
+            .ReturnsAsync(new LocalSongMapping { ExternalProvider = Provider, ExternalId = id, LocalPath = existing, DownloadedQuality = "FLAC" });
+        _metadata
+            .Setup(x => x.GetSongAsync(Provider, id))
+            .ThrowsAsync(new HttpRequestException("metadata service unreachable"));
+        return existing;
+    }
+
     private void AssertNothingInTheLibrary()
     {
         _localLibrary.Verify(l => l.RegisterDownloadedSongAsync(It.IsAny<Song>(), It.IsAny<string>(), It.IsAny<string?>()), Times.Never);

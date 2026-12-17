@@ -697,18 +697,35 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
     /// What to download and where. An audiobook track goes to the cache only, without album
     /// download, whatever the caller asked for. Search results carry no genres, so with audiobooks
     /// enabled the track is looked up with its album first; the lookup is passed on to the download.
+    /// When that lookup fails, the track counts as music and the request is the one asked for, so a
+    /// track already on disk is still served.
     /// </summary>
     private async Task<DownloadRequest> CreateDownloadRequestAsync(string externalId, bool triggerAlbumDownload, bool forcePermanent, Song? metadata)
     {
+        var requested = new DownloadRequest(externalId, triggerAlbumDownload, forcePermanent, metadata);
         if (!_audiobooks.Enabled)
         {
-            return new DownloadRequest(externalId, triggerAlbumDownload, forcePermanent, metadata);
+            return requested;
         }
 
-        metadata ??= await GetSongMetadataForTrackAsync(ProviderName, externalId);
+        if (metadata == null)
+        {
+            try
+            {
+                metadata = await GetSongMetadataForTrackAsync(ProviderName, externalId);
+            }
+            catch (Exception ex)
+            {
+                // Only the exception type: provider messages may carry request details
+                Logger.LogWarning("Could not check whether {Provider}:{ExternalId} is an audiobook track ({Error}), treating it as music",
+                    ProviderName, externalId, ex.GetType().Name);
+                return requested;
+            }
+        }
+
         if (!_audiobooks.IsAudiobook(metadata.GenreIds))
         {
-            return new DownloadRequest(externalId, triggerAlbumDownload, forcePermanent, metadata);
+            return requested with { Metadata = metadata };
         }
 
         Logger.LogInformation("{Provider}:{ExternalId} is an audiobook track, downloading it into the cache only", ProviderName, externalId);
