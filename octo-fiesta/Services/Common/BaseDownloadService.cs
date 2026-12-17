@@ -3,12 +3,14 @@ using octo_fiesta.Models.Settings;
 using octo_fiesta.Models.Download;
 using octo_fiesta.Models.Search;
 using octo_fiesta.Models.Subsonic;
+using octo_fiesta.Services.Audiobooks;
 using octo_fiesta.Services.Local;
 using octo_fiesta.Services.Lyrics;
 using octo_fiesta.Services.Subsonic;
 using TagLib;
 using IOFile = System.IO.File;
 using System.Collections.Concurrent;
+using Microsoft.Extensions.Options;
 
 namespace octo_fiesta.Services.Common;
 
@@ -31,6 +33,9 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
     protected string DownloadPath => DownloadPathResolver.GetProviderPath(Configuration, ProviderName);
 
     protected readonly string CachePath;
+
+    // Audiobook tracks are only ever downloaded into the cache, never into the music library
+    private readonly AudiobookDetector _audiobooks;
 
     protected readonly ConcurrentDictionary<string, DownloadInfo> ActiveDownloads = new();
 
@@ -133,6 +138,10 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
 
         CachePath = PathHelper.GetCachePath();
 
+        // Read here rather than injected, so the provider services keep their constructors
+        var audiobookSettings = configuration.GetSection(AudiobookSettings.SectionName).Get<AudiobookSettings>() ?? new AudiobookSettings();
+        _audiobooks = new AudiobookDetector(Options.Create(audiobookSettings));
+
         if (!Directory.Exists(CachePath))
         {
             Directory.CreateDirectory(CachePath);
@@ -200,7 +209,8 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
             }
 
             // Playback skips the background queue, and follows the track's download if one is already running
-            var download = await StartOrJoinAsync(new DownloadRequest(externalId, TriggerAlbumDownload: true, ForcePermanent: false), cancellationToken);
+            var request = await CreateDownloadRequestAsync(externalId, triggerAlbumDownload: true, forcePermanent: false, metadata: null);
+            var download = await StartOrJoinAsync(request, cancellationToken);
 
             if (await download.Readable.WaitAsync(cancellationToken) is { } progressive)
             {
@@ -437,6 +447,12 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
             return false;
         }
 
+        if (_audiobooks.IsAudiobook(song.GenreIds))
+        {
+            Logger.LogInformation("Not permanentizing {Provider}:{ExternalId}: audiobook track, it stays in the cache", externalProvider, externalId);
+            return false;
+        }
+
         // Determine quality from file extension (best effort since we don't have it stored)
         var extension = Path.GetExtension(cachedPath);
         var downloadedQuality = extension.ToLowerInvariant() switch
@@ -590,7 +606,8 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
     /// <param name="TriggerAlbumDownload">Whether to trigger album download in Album mode</param>
     /// <param name="ForcePermanent">If true, downloads to permanent storage even in Cache mode (used for star album/playlist)</param>
     /// <param name="Metadata">The track as already fetched with its album, which spares the provider the metadata lookups</param>
-    private sealed record DownloadRequest(string ExternalId, bool TriggerAlbumDownload, bool ForcePermanent, Song? Metadata = null);
+    /// <param name="ForceCache">If true, downloads to the cache whatever the storage mode, without a playlist M3U entry (audiobook tracks)</param>
+    private sealed record DownloadRequest(string ExternalId, bool TriggerAlbumDownload, bool ForcePermanent, Song? Metadata = null, bool ForceCache = false);
 
     /// <summary>
     /// A track download in progress. Every request for the same track shares it.
@@ -649,8 +666,11 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
     {
         EnsureProvider(externalProvider);
 
+        // Decided before looking for a running download, which must go to the same storage
+        var request = await CreateDownloadRequestAsync(externalId, triggerAlbumDownload, forcePermanent, metadata);
+
         if (_runningDownloads.TryGetValue($"ext-{ProviderName}-{externalId}", out var running)
-            && running.ToCache == IsCacheDownload(forcePermanent))
+            && running.ToCache == IsCacheDownload(request))
         {
             return await running.Completed.WaitAsync(cancellationToken);
         }
@@ -664,7 +684,7 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
         await _backgroundQueue.WaitAsync(cancellationToken);
         try
         {
-            var download = await StartOrJoinAsync(new DownloadRequest(externalId, triggerAlbumDownload, forcePermanent, metadata), cancellationToken);
+            var download = await StartOrJoinAsync(request, cancellationToken);
             return await download.Completed.WaitAsync(cancellationToken);
         }
         finally
@@ -674,13 +694,35 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
     }
 
     /// <summary>
+    /// What to download and where. An audiobook track goes to the cache only, without album
+    /// download, whatever the caller asked for. Search results carry no genres, so with audiobooks
+    /// enabled the track is looked up with its album first; the lookup is passed on to the download.
+    /// </summary>
+    private async Task<DownloadRequest> CreateDownloadRequestAsync(string externalId, bool triggerAlbumDownload, bool forcePermanent, Song? metadata)
+    {
+        if (!_audiobooks.Enabled)
+        {
+            return new DownloadRequest(externalId, triggerAlbumDownload, forcePermanent, metadata);
+        }
+
+        metadata ??= await GetSongMetadataForTrackAsync(ProviderName, externalId);
+        if (!_audiobooks.IsAudiobook(metadata.GenreIds))
+        {
+            return new DownloadRequest(externalId, triggerAlbumDownload, forcePermanent, metadata);
+        }
+
+        Logger.LogInformation("{Provider}:{ExternalId} is an audiobook track, downloading it into the cache only", ProviderName, externalId);
+        return new DownloadRequest(externalId, TriggerAlbumDownload: false, ForcePermanent: false, metadata, ForceCache: true);
+    }
+
+    /// <summary>
     /// Returns the download running for the track, or starts one. A request that only joins
     /// keeps its own cancellation token for waiting; the download runs with the starter's.
     /// </summary>
     private async Task<TrackDownload> StartOrJoinAsync(DownloadRequest request, CancellationToken cancellationToken)
     {
         var songId = $"ext-{ProviderName}-{request.ExternalId}";
-        var toCache = IsCacheDownload(request.ForcePermanent);
+        var toCache = IsCacheDownload(request);
 
         while (true)
         {
@@ -709,9 +751,10 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
         }
     }
 
-    // In Cache mode, downloads go to cache unless forcePermanent is set (used by star album/playlist)
-    private bool IsCacheDownload(bool forcePermanent) =>
-        SubsonicSettings.StorageMode == StorageMode.Cache && !forcePermanent;
+    // In Cache mode, downloads go to cache unless ForcePermanent is set (used by star album/playlist).
+    // ForceCache (audiobook tracks) always goes to cache.
+    private bool IsCacheDownload(DownloadRequest request) =>
+        request.ForceCache || (SubsonicSettings.StorageMode == StorageMode.Cache && !request.ForcePermanent);
 
     private async Task RunAsync(TrackDownload download, DownloadRequest request, CancellationToken cancellationToken)
     {
@@ -874,8 +917,8 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
             var cacheKey = $"{externalProvider}|{externalId}";
             _metadataPathCache.TryRemove(cacheKey, out _);
 
-            // Check if this track belongs to a playlist and update M3U
-            if (PlaylistSyncService != null)
+            // Check if this track belongs to a playlist and update M3U (never for a cache-only audiobook track)
+            if (!request.ForceCache && PlaylistSyncService != null)
             {
                 try
                 {
@@ -1499,6 +1542,13 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
         if (album == null)
         {
             Logger.LogWarning("Album {AlbumId} not found, cannot download tracks", albumExternalId);
+            return;
+        }
+
+        if (_audiobooks.IsAudiobook(album.GenreIds))
+        {
+            Logger.LogInformation("Skipping album {AlbumId} '{AlbumTitle}': audiobook album, not downloaded into the library",
+                albumExternalId, album.Title);
             return;
         }
 

@@ -10,6 +10,7 @@ using octo_fiesta.Models.Download;
 using octo_fiesta.Models.Search;
 using octo_fiesta.Models.Subsonic;
 using octo_fiesta.Services;
+using octo_fiesta.Services.Audiobooks;
 using octo_fiesta.Services.Common;
 using octo_fiesta.Services.ListenBrainz;
 using octo_fiesta.Services.Local;
@@ -34,6 +35,7 @@ public partial class SubsonicController : ControllerBase
     private readonly ILyricsService? _lyricsService;
     private readonly ExternalCoverArtService _coverArt;
     private readonly ListenBrainzPlaylistService? _listenBrainz;
+    private readonly AudiobookDetector _audiobooks;
     private readonly ILogger<SubsonicController> _logger;
     private readonly IHostApplicationLifetime _hostApplicationLifetime;
 
@@ -51,7 +53,8 @@ public partial class SubsonicController : ControllerBase
         PlaylistSyncService? playlistSyncService = null,
         ILyricsService? lyricsService = null,
         ExternalCoverArtService? coverArt = null,
-        ListenBrainzPlaylistService? listenBrainz = null)
+        ListenBrainzPlaylistService? listenBrainz = null,
+        AudiobookDetector? audiobooks = null)
     {
         _subsonicSettings = subsonicSettings.Value;
         _metadataService = metadataService;
@@ -65,6 +68,8 @@ public partial class SubsonicController : ControllerBase
         _playlistSyncService = playlistSyncService;
         _lyricsService = lyricsService;
         _listenBrainz = listenBrainz;
+        // Without a detector the audiobook feature is off
+        _audiobooks = audiobooks ?? new AudiobookDetector(Options.Create(new AudiobookSettings()));
         _logger = logger;
         _coverArt = coverArt ?? new ExternalCoverArtService(metadataService,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ExternalCoverArtService>.Instance,
@@ -1700,6 +1705,11 @@ public partial class SubsonicController : ControllerBase
             if (isExternal && string.Equals(type, "song", StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrEmpty(provider) && !string.IsNullOrEmpty(externalId))
             {
+                if (await IsAudiobookSongAsync(provider, externalId))
+                {
+                    return _responseBuilder.CreateResponse(format, "starred", new { });
+                }
+
                 _logger.LogInformation("Starring external song in Cache mode: {Provider}:{ExternalId}", provider, externalId);
                 
                 var permanentized = await _downloadService.PermanentizeCachedSongAsync(provider, externalId);
@@ -1723,7 +1733,7 @@ public partial class SubsonicController : ControllerBase
             foreach (var songId in ids)
             {
                 var (songProvider, songExternalId) = ParseExternalSongId(songId);
-                if (songProvider == null)
+                if (songProvider == null || await IsAudiobookSongAsync(songProvider, songExternalId!))
                 {
                     continue;
                 }
@@ -1758,6 +1768,36 @@ public partial class SubsonicController : ControllerBase
         {
             return _responseBuilder.CreateError(format, 0, $"Error connecting to Subsonic server: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// A starred audiobook track is not downloaded at all: audiobooks never go into the music
+    /// library. Search results carry no genres, so the song is looked up in full. A failed lookup
+    /// counts as music; the download service still keeps audiobooks out of the library.
+    /// </summary>
+    private async Task<bool> IsAudiobookSongAsync(string provider, string externalId)
+    {
+        if (!_audiobooks.Enabled)
+        {
+            return false;
+        }
+
+        try
+        {
+            var song = await _metadataService.GetSongAsync(provider, externalId);
+            if (!_audiobooks.IsAudiobook(song?.GenreIds))
+            {
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not look up starred song {Provider}:{ExternalId}", provider, externalId);
+            return false;
+        }
+
+        _logger.LogInformation("Starred song {Provider}:{ExternalId} is an audiobook track, not downloaded", provider, externalId);
+        return true;
     }
 
     /// <summary>
@@ -1823,6 +1863,13 @@ public partial class SubsonicController : ControllerBase
             try
             {
                 var album = await _metadataService.GetAlbumAsync(provider, albumExternalId);
+                if (_audiobooks.IsAudiobook(album?.GenreIds))
+                {
+                    // Neither downloaded nor in the library, so there is nothing to star
+                    _logger.LogInformation("Starred album {Provider}:{AlbumId} is an audiobook album, not downloaded", provider, albumExternalId);
+                    return;
+                }
+
                 var firstTrack = album?.Songs.FirstOrDefault(s => !string.IsNullOrEmpty(s.ExternalId));
                 if (firstTrack == null)
                 {

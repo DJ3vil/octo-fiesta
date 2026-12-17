@@ -6,8 +6,10 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using octo_fiesta.Controllers;
+using octo_fiesta.Models.Domain;
 using octo_fiesta.Models.Settings;
 using octo_fiesta.Services;
+using octo_fiesta.Services.Audiobooks;
 using octo_fiesta.Services.Common;
 using octo_fiesta.Services.Local;
 using octo_fiesta.Services.Subsonic;
@@ -70,8 +72,11 @@ public class SubsonicControllerStarTests
 
     private SubsonicController CreateController(
         Dictionary<string, string>? queryParams = null,
-        PlaylistSyncService? playlistSyncService = null)
+        PlaylistSyncService? playlistSyncService = null,
+        IOptions<SubsonicSettings>? settings = null,
+        AudiobookDetector? audiobooks = null)
     {
+        var settingsToUse = settings ?? _settings;
         // We can't easily mock SubsonicProxyService (concrete class with HttpClient dependency)
         // So we create a real one with a mocked HttpClient
         var mockHttpHandler = new Mock<HttpMessageHandler>();
@@ -85,13 +90,13 @@ public class SubsonicControllerStarTests
         };
         
         var proxyService = new SubsonicProxyService(
-            mockHttpClientFactory.Object, _settings, httpContextAccessor);
+            mockHttpClientFactory.Object, settingsToUse, httpContextAccessor);
 
         var appLifetimeMock = new Mock<IHostApplicationLifetime>();
         appLifetimeMock.SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
         
         var controller = new SubsonicController(
-            _settings,
+            settingsToUse,
             _mockMetadataService.Object,
             _mockLocalLibraryService.Object,
             _mockDownloadService.Object,
@@ -101,7 +106,8 @@ public class SubsonicControllerStarTests
             proxyService,
             appLifetimeMock.Object,
             _mockLogger.Object,
-            playlistSyncService);
+            playlistSyncService,
+            audiobooks: audiobooks);
         
         // Set up HttpContext with query parameters
         var httpContext = new DefaultHttpContext();
@@ -342,6 +348,95 @@ public class SubsonicControllerStarTests
         Assert.IsType<ContentResult>(result);
         var contentResult = (ContentResult)result;
         Assert.Contains("starred", contentResult.Content ?? "");
+    }
+
+    #endregion
+
+    #region Audiobooks
+
+    private static AudiobookDetector AudiobooksEnabled() =>
+        new(Options.Create(new AudiobookSettings { DownloadPath = "/audiobooks" }));
+
+    private static IOptions<SubsonicSettings> Settings(StorageMode storageMode = StorageMode.Permanent, StarMode starMode = StarMode.Download) =>
+        Options.Create(new SubsonicSettings { Url = "http://localhost:4533", StorageMode = storageMode, StarMode = starMode });
+
+    private void SetupExternalSong(string externalId, List<int> genreIds)
+    {
+        // A search result carries no genres, only the full lookup does
+        _mockMetadataService
+            .Setup(x => x.GetSongAsync("deezer", externalId))
+            .ReturnsAsync(new Song { ExternalProvider = "deezer", ExternalId = externalId, Title = "Kapitel 1", AlbumId = "ext-deezer-album-5", GenreIds = genreIds });
+    }
+
+    [Theory]
+    [InlineData(StorageMode.Permanent, StarMode.Download)]
+    [InlineData(StorageMode.Permanent, StarMode.DownloadAndFavorite)]
+    [InlineData(StorageMode.Cache, StarMode.Download)]
+    public async Task Star_AudiobookSong_DownloadsNothing(StorageMode storageMode, StarMode starMode)
+    {
+        SetupExternalSong("111", [457]);
+        var controller = CreateController(
+            queryParams: new Dictionary<string, string> { { "id", "ext-deezer-song-111" } },
+            settings: Settings(storageMode, starMode),
+            audiobooks: AudiobooksEnabled());
+
+        var result = await controller.Star();
+        await Task.Delay(200);
+
+        var content = Assert.IsType<ContentResult>(result);
+        Assert.Contains("status=\"ok\"", content.Content ?? "");
+        _mockDownloadService.Verify(x => x.PermanentizeCachedSongAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockDownloadService.Verify(x => x.DownloadSongToPermanentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockDownloadService.Verify(x => x.DownloadSongAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockLocalLibraryService.Verify(x => x.WaitForLocalIdAfterScanAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Star_MusicSong_StillDownloads_WhenAudiobooksEnabled()
+    {
+        SetupExternalSong("111", [132]);
+        var downloaded = new ManualResetEventSlim(false);
+        _mockDownloadService
+            .Setup(x => x.DownloadSongToPermanentAsync("deezer", "111", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("/music/song.flac")
+            .Callback(downloaded.Set);
+        var controller = CreateController(
+            queryParams: new Dictionary<string, string> { { "id", "ext-deezer-song-111" } },
+            settings: Settings(),
+            audiobooks: AudiobooksEnabled());
+
+        await controller.Star();
+
+        Assert.True(downloaded.Wait(TimeSpan.FromSeconds(2)), "The starred song was not downloaded.");
+    }
+
+    [Fact]
+    public async Task Star_AudiobookAlbum_DownloadsNothing_WhenAlsoFavorited()
+    {
+        // The album download itself skips audiobook albums; starring must not fetch its first track either
+        var albumLoaded = new ManualResetEventSlim(false);
+        _mockMetadataService
+            .Setup(x => x.GetAlbumAsync("deezer", "5"))
+            .Callback(albumLoaded.Set)
+            .ReturnsAsync(new Album
+            {
+                Id = "ext-deezer-album-5",
+                Title = "Folge 1",
+                GenreIds = [457],
+                Songs = [new Song { ExternalProvider = "deezer", ExternalId = "111", Title = "Kapitel 1", GenreIds = [457] }]
+            });
+        var controller = CreateController(
+            queryParams: new Dictionary<string, string> { { "id", "ext-deezer-album-5" } },
+            settings: Settings(starMode: StarMode.DownloadAndFavorite),
+            audiobooks: AudiobooksEnabled());
+
+        var result = await controller.Star();
+
+        Assert.Contains("status=\"ok\"", Assert.IsType<ContentResult>(result).Content ?? "");
+        Assert.True(albumLoaded.Wait(TimeSpan.FromSeconds(2)), "The album was not looked up.");
+        await Task.Delay(200);
+        _mockDownloadService.Verify(x => x.DownloadSongToPermanentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockLocalLibraryService.Verify(x => x.WaitForLocalIdAfterScanAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     #endregion

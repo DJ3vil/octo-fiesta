@@ -1,18 +1,23 @@
 using Microsoft.Extensions.Options;
 using octo_fiesta.Models.Settings;
+using octo_fiesta.Services.Audiobooks;
 
 namespace octo_fiesta.Services.Common;
 
 /// <summary>
 /// Background service that periodically cleans up old cached files
-/// Only runs when StorageMode is set to Cache
+/// Only runs when StorageMode is set to Cache, or when audiobooks are enabled (they are always played from the cache)
 /// </summary>
 public class CacheCleanupService : BackgroundService
 {
     private readonly IConfiguration _configuration;
     private readonly SubsonicSettings _subsonicSettings;
     private readonly ILogger<CacheCleanupService> _logger;
+    private readonly AudiobookDetector _audiobooks;
     private readonly TimeSpan _cleanupInterval = TimeSpan.FromHours(1);
+
+    /// <summary>The folder cleaned up; tests point it at a folder of their own.</summary>
+    internal string CachePath { get; init; } = PathHelper.GetCachePath();
 
     public CacheCleanupService(
         IConfiguration configuration,
@@ -22,12 +27,15 @@ public class CacheCleanupService : BackgroundService
         _configuration = configuration;
         _subsonicSettings = subsonicSettings.Value;
         _logger = logger;
+
+        var audiobookSettings = configuration.GetSection(AudiobookSettings.SectionName).Get<AudiobookSettings>() ?? new AudiobookSettings();
+        _audiobooks = new AudiobookDetector(Options.Create(audiobookSettings));
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // Only run if storage mode is Cache
-        if (_subsonicSettings.StorageMode != StorageMode.Cache)
+        // Only run if storage mode is Cache, or audiobooks put their tracks in the cache
+        if (_subsonicSettings.StorageMode != StorageMode.Cache && !_audiobooks.Enabled)
         {
             return;
         }
@@ -60,7 +68,7 @@ public class CacheCleanupService : BackgroundService
 
     private async Task CleanupOldCachedFilesAsync(CancellationToken cancellationToken)
     {
-        var cachePath = PathHelper.GetCachePath();
+        var cachePath = CachePath;
 
         if (!Directory.Exists(cachePath))
         {

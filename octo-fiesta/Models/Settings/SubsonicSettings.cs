@@ -245,7 +245,7 @@ public class SubsonicSettings
     /// Cache duration in hours for Cache storage mode (default: 1)
     /// Environment variable: CACHE_DURATION_HOURS
     /// Files older than this duration will be automatically deleted
-    /// Only applies when StorageMode is Cache
+    /// Only applies when StorageMode is Cache, or to audiobook tracks (always cached) when audiobooks are enabled
     /// </summary>
     public int CacheDurationHours { get; set; } = 1;
     
