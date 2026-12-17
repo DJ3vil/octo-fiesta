@@ -205,6 +205,9 @@ public class DeezerMetadataService : IMusicMetadataService
                     {
                         song.Genre = genreName.GetString();
                     }
+
+                    // All genre ids (used to recognise audiobooks)
+                    song.GenreIds = ReadGenreIds(albumData);
                     
                     // Total track count
                     if (albumData.TryGetProperty("nb_tracks", out var nbTracks))
@@ -328,6 +331,7 @@ public class DeezerMetadataService : IMusicMetadataService
                         song.AlbumArtist = album.Artist;
                         song.Year ??= album.Year;
                         song.Genre ??= album.Genre;
+                song.GenreIds = album.GenreIds.ToList();
                         song.ReleaseType ??= album.ReleaseType;
                         song.TotalTracks ??= album.SongCount;
                         song.CoverArtUrl ??= album.CoverArtUrl;
@@ -367,6 +371,7 @@ public class DeezerMetadataService : IMusicMetadataService
                 song.AlbumArtist = album.Artist;
                 song.Year ??= album.Year;
                 song.Genre ??= album.Genre;
+                song.GenreIds = album.GenreIds.ToList();
                 song.ReleaseType ??= album.ReleaseType;
                 song.TotalTracks ??= album.SongCount;
                 song.CoverArtUrl ??= album.CoverArtUrl;
@@ -758,6 +763,24 @@ public class DeezerMetadataService : IMusicMetadataService
         };
     }
 
+    /// <summary>All ids of <c>genres.data[]</c> in a Deezer album object (empty when absent).</summary>
+    private static List<int> ReadGenreIds(JsonElement album)
+    {
+        var ids = new List<int>();
+        if (album.TryGetProperty("genres", out var genres) &&
+            genres.ValueKind == JsonValueKind.Object &&
+            genres.TryGetProperty("data", out var data) &&
+            data.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var g in data.EnumerateArray())
+            {
+                if (g.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out var v))
+                    ids.Add(v);
+            }
+        }
+        return ids;
+    }
+
     private Album ParseDeezerAlbum(JsonElement album)
     {
         var externalId = album.GetProperty("id").GetInt64().ToString();
@@ -789,6 +812,7 @@ public class DeezerMetadataService : IMusicMetadataService
                     genresData.GetArrayLength() > 0
                 ? genresData[0].GetProperty("name").GetString()
                 : null,
+            GenreIds = ReadGenreIds(album),
             ReleaseType = album.TryGetProperty("record_type", out var recordType) 
                 ? recordType.GetString() 
                 : null,

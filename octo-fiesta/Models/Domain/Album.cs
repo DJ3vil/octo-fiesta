@@ -16,6 +16,9 @@ public class Album
     public string? CoverArtUrl { get; set; }
     public string? CoverArtUrlLarge { get; set; }
     public string? Genre { get; set; }
+
+    /// <summary>All genre ids of the provider (Deezer: genres.data[].id).</summary>
+    public List<int> GenreIds { get; set; } = new();
     public bool IsLocal { get; set; }
     public string? ExternalProvider { get; set; }
     public string? ExternalId { get; set; }

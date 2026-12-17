@@ -16,6 +16,9 @@ public class Song
     public int? TotalTracks { get; set; }
     public int? Year { get; set; }
     public string? Genre { get; set; }
+
+    /// <summary>All genre ids of the provider (Deezer: genres.data[].id).</summary>
+    public List<int> GenreIds { get; set; } = new();
     public string? CoverArtUrl { get; set; }
     
     /// <summary>

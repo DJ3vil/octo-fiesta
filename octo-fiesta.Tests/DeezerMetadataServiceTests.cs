@@ -357,6 +357,33 @@ public class DeezerMetadataServiceTests
         Assert.All(result.Songs, s => Assert.Equal("https://example.com/album.jpg", s.CoverArtUrl));
     }
 
+    private const string AudiobookGenres = ""","genres":{"data":[{"id":457,"name":"Hörbücher"},{"id":462,"name":"Hörbücher auf Deutsch"}]}""";
+
+    [Fact]
+    public async Task GetAlbumAsync_ReadsAllGenreIds_AndSongsInheritThem()
+    {
+        SetupSequentialHttpResponses(
+            """{"id":456789,"title":"Folge 1","artist":{"id":123,"name":"Test Artist"},"tracklist":"https://api.deezer.com/album/456789/tracks"%GENRES%}""".Replace("%GENRES%", AudiobookGenres),
+            """{"data":[{"id":111,"title":"Kapitel 1","track_position":1,"artist":{"id":123,"name":"Test Artist"}}]}""");
+
+        var result = await _service.GetAlbumAsync("deezer", "456789");
+
+        Assert.Equal(new List<int> { 457, 462 }, result!.GenreIds);
+        Assert.Equal(new List<int> { 457, 462 }, result.Songs.Single().GenreIds);
+    }
+
+    [Fact]
+    public async Task GetSongAsync_ReadsGenreIdsFromItsAlbum()
+    {
+        SetupSequentialHttpResponses(
+            """{"id":123456,"title":"Kapitel 1","track_position":1,"artist":{"id":789,"name":"Test Artist"},"album":{"id":456,"title":"Folge 1"}}""",
+            """{"id":456,"title":"Folge 1","nb_tracks":1,"artist":{"id":789,"name":"Test Artist"}%GENRES%}""".Replace("%GENRES%", AudiobookGenres));
+
+        var result = await _service.GetSongAsync("deezer", "123456");
+
+        Assert.Equal(new List<int> { 457, 462 }, result!.GenreIds);
+    }
+
     [Fact]
     public async Task GetAlbumAsync_TracksCarryTheirIsrcAndTheAlbumBarcode()
     {

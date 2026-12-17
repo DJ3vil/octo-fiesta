@@ -54,6 +54,9 @@ builder.Services.Configure<LyricsSettings>(
     builder.Configuration.GetSection("Lyrics"));
 builder.Services.Configure<ListenBrainzSettings>(
     builder.Configuration.GetSection("ListenBrainz"));
+builder.Services.Configure<AudiobookSettings>(
+    builder.Configuration.GetSection(AudiobookSettings.SectionName));
+builder.Services.AddSingleton<octo_fiesta.Services.Audiobooks.AudiobookDetector>();
 
 DownloadPathResolver.EnsureRootsExist(builder.Configuration);
 
