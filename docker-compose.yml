@@ -156,6 +156,18 @@ services:
       # ===== YOUTUBE MUSIC SETTINGS =====
       # YouTube Music needs no account, songs are saved in AAC at 128 kbps
       - YouTubeMusic__DownloadPath=${YOUTUBE_MUSIC_DOWNLOAD_PATH:-}
+
+      # ===== LISTENBRAINZ PLAYLISTS =====
+      # Weekly Exploration, Weekly Jams, Daily Jams and fresh releases of a ListenBrainz user,
+      # listed with the playlists of a Subsonic user. One line per user: Subsonic user on the
+      # left, ListenBrainz user on the right. No token is needed.
+      # - ListenBrainz__Users__alice=alice_on_listenbrainz
+      # Name of a playlist, or empty to leave it out (weekly-exploration, weekly-jams,
+      # daily-jams, fresh-releases)
+      # - ListenBrainz__PlaylistNames__weekly-exploration=Discover Weekly
+      # Days back the fresh releases reach (default: 14) and hours between refreshes (default: 6)
+      # - ListenBrainz__FreshReleasesDays=14
+      # - ListenBrainz__RefreshHours=6
     volumes:
       - ${DOWNLOAD_PATH:-./downloads}:/app/downloads
       # Host folder backing a per-provider download path, one per provider you redirect.
