@@ -3,6 +3,7 @@ using octo_fiesta.Models.Settings;
 using octo_fiesta.Models.Download;
 using octo_fiesta.Models.Search;
 using octo_fiesta.Models.Subsonic;
+using octo_fiesta.Services.Common;
 
 namespace octo_fiesta.Services.Local;
 
@@ -78,6 +79,13 @@ public interface ILocalLibraryService
     /// These credentials are reused for server-to-server calls (e.g., triggering library scans).
     /// Only stores credentials on the first call, subsequent calls are ignored.
     /// </summary>
+    /// <summary>
+    /// Finds a track in the live library by title and artist, with the configured admin (or the
+    /// last captured user) when no client request is being answered.
+    /// </summary>
+    Task<LibrarySearchResult> FindLibrarySongAsync(TrackInfo track, CancellationToken cancellationToken = default)
+        => Task.FromResult(new LibrarySearchResult(false, null));
+
     void SetSubsonicCredentials(Dictionary<string, string> parameters);
     
     /// <summary>
@@ -100,3 +108,9 @@ public interface ILocalLibraryService
     /// </summary>
     Task MigratePlaylistEntriesAsync(string oldSongId, string newSongId, List<(string PlaylistId, string PlaylistName)> affectedPlaylists);
 }
+
+/// <summary>
+/// Result of a library lookup: whether the Subsonic server could be asked, and the library
+/// song (as it describes it in JSON) when it holds the track.
+/// </summary>
+public record LibrarySearchResult(bool Searched, System.Text.Json.JsonElement? Song);

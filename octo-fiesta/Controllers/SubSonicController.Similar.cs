@@ -407,17 +407,7 @@ public partial class SubsonicController
     /// <summary>
     /// The provider's recording of a library song, matched by ISRC or by title and artist.
     /// </summary>
-    private async Task<Song?> FindProviderSongAsync(TrackInfo track)
-    {
-        var query = $"{TrackMatcher.PrimaryArtist(track.Artist)} {TrackMatcher.CleanTitle(track.Title)}".Trim();
-        if (query.Length == 0)
-        {
-            return null;
-        }
-
-        var candidates = await _metadataService.SearchSongsAsync(query, 10);
-        return candidates.FirstOrDefault(c => !string.IsNullOrEmpty(c.ExternalId) && TrackMatcher.IsMatch(ToTrackInfo(c), track));
-    }
+    private Task<Song?> FindProviderSongAsync(TrackInfo track) => ProviderTrackFinder.FindSongAsync(_metadataService, track);
 
     /// <summary>
     /// A radio without the song it starts from, which some providers open it with, nor the
@@ -441,8 +431,7 @@ public partial class SubsonicController
         return kept;
     }
 
-    private static TrackInfo ToTrackInfo(Song song) =>
-        new(song.Title, song.Artist, song.Duration, song.Isrc, song.Artists.Select(a => a.Name).ToList());
+    private static TrackInfo ToTrackInfo(Song song) => ProviderTrackFinder.ToTrackInfo(song);
 
     /// <summary>
     /// The element the backing Subsonic server answers an id with, asked in JSON whatever the

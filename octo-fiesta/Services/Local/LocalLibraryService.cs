@@ -161,45 +161,8 @@ public class LocalLibraryService : ILocalLibraryService
                 external = new TrackInfo(externalSong.Title, externalSong.Artist, externalSong.Duration, externalSong.Isrc, IsExplicit: externalSong.IsExplicit);
             }
 
-            // Edition labels ("Album Version", "Explicit") and featured artists are left out of
-            // the query: Subsonic servers match every term, and library tags often lack them.
-            var queryText = string.Join(" ", new[] { TrackMatcher.PrimaryArtist(external.Artist), TrackMatcher.CleanTitle(external.Title) });
-            if (string.IsNullOrWhiteSpace(queryText))
-            {
-                return matches;
-            }
-
-            var authQuery = BuildAuthQuery(_subsonicUserCredentials);
-            var searchUrl = $"{_subsonicSettings.Url}/rest/search3?f=json&songCount=20&albumCount=0&artistCount=0&query={Uri.EscapeDataString(queryText)}{authQuery}";
-
-            var response = await _httpClient.GetAsync(searchUrl);
-            if (!response.IsSuccessStatusCode)
-            {
-                _logger.LogDebug("Library search for {Provider}:{ExternalId} returned {StatusCode}",
-                    externalProvider, externalId, response.StatusCode);
-                return matches;
-            }
-
-            var content = await response.Content.ReadAsStringAsync();
-            using var doc = JsonDocument.Parse(content);
-
-            if (!doc.RootElement.TryGetProperty("subsonic-response", out var subsonicResponse) ||
-                !subsonicResponse.TryGetProperty("searchResult3", out var searchResult) ||
-                !searchResult.TryGetProperty("song", out var songNode))
-            {
-                return matches;
-            }
-
-            foreach (var songElement in EnumerateSongs(songNode))
-            {
-                // Require both title and artist. Matching on title+album alone let a different
-                // recording from a compilation (same title, different artist) pass as "owned",
-                // and that wrong file then got persisted into the M3U and the library.
-                if (TrackMatcher.IsMatch(external, ReadTrackInfo(songElement)))
-                {
-                    matches.Add(songElement.Clone());
-                }
-            }
+            var (_, found) = await SearchLibraryAsync(external, _subsonicUserCredentials);
+            matches.AddRange(found);
         }
         catch (Exception ex)
         {
@@ -207,6 +170,88 @@ public class LocalLibraryService : ILocalLibraryService
         }
 
         return matches;
+    }
+
+    /// <summary>
+    /// Finds a track in the live library, by title and artist, for callers that are not
+    /// answering a client request (no captured credentials needed when the admin is configured).
+    /// </summary>
+    public async Task<LibrarySearchResult> FindLibrarySongAsync(TrackInfo track, CancellationToken cancellationToken = default)
+    {
+        var credentials = _subsonicAdminCredentials ?? _subsonicUserCredentials;
+        if (credentials == null)
+        {
+            return new LibrarySearchResult(false, null);
+        }
+
+        try
+        {
+            var (searched, matches) = await SearchLibraryAsync(track, credentials, cancellationToken);
+            return new LibrarySearchResult(searched, matches.Count > 0 ? matches[0] : null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Library search failed for {Artist} - {Title}", track.Artist, track.Title);
+            return new LibrarySearchResult(false, null);
+        }
+    }
+
+    /// <summary>
+    /// Searches the library for a track and returns the songs that are the same recording, in
+    /// the server's order, cloned so they outlive the response. Searched is false when the
+    /// server could not be asked.
+    /// </summary>
+    private async Task<(bool Searched, List<JsonElement> Matches)> SearchLibraryAsync(
+        TrackInfo external, SubsonicCredentials? credentials, CancellationToken cancellationToken = default)
+    {
+        var matches = new List<JsonElement>();
+
+        // Edition labels ("Album Version", "Explicit") and featured artists are left out of
+        // the query: Subsonic servers match every term, and library tags often lack them.
+        var queryText = string.Join(" ", new[] { TrackMatcher.PrimaryArtist(external.Artist), TrackMatcher.CleanTitle(external.Title) });
+        if (string.IsNullOrWhiteSpace(queryText))
+        {
+            return (true, matches);
+        }
+
+        var authQuery = BuildAuthQuery(credentials);
+        var searchUrl = $"{_subsonicSettings.Url}/rest/search3?f=json&songCount=20&albumCount=0&artistCount=0&query={Uri.EscapeDataString(queryText)}{authQuery}";
+
+        using var response = await _httpClient.GetAsync(searchUrl, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            _logger.LogDebug("Library search for {Artist} - {Title} returned {StatusCode}",
+                external.Artist, external.Title, response.StatusCode);
+            return (false, matches);
+        }
+
+        var content = await response.Content.ReadAsStringAsync(cancellationToken);
+        using var doc = JsonDocument.Parse(content);
+
+        if (!doc.RootElement.TryGetProperty("subsonic-response", out var subsonicResponse) ||
+            subsonicResponse.TryGetProperty("status", out var status) && status.GetString() != "ok")
+        {
+            return (false, matches);
+        }
+
+        if (!subsonicResponse.TryGetProperty("searchResult3", out var searchResult) ||
+            !searchResult.TryGetProperty("song", out var songNode))
+        {
+            return (true, matches);
+        }
+
+        foreach (var songElement in EnumerateSongs(songNode))
+        {
+            // Require both title and artist. Matching on title+album alone let a different
+            // recording from a compilation (same title, different artist) pass as "owned",
+            // and that wrong file then got persisted into the M3U and the library.
+            if (TrackMatcher.IsMatch(external, ReadTrackInfo(songElement)))
+            {
+                matches.Add(songElement.Clone());
+            }
+        }
+
+        return (true, matches);
     }
 
     /// <summary>
