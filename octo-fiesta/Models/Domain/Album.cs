@@ -11,6 +11,11 @@ public class Album
     public string Artist { get; set; } = string.Empty;
     public string? ArtistId { get; set; }
     public int? Year { get; set; }
+    /// <summary>Full release date of the provider (Deezer: release_date), null when missing or invalid.</summary>
+    public DateOnly? ReleaseDate { get; set; }
+
+    /// <summary>Fixed created time for Subsonic output; when null the converters use the current time.</summary>
+    public DateTime? Created { get; set; }
     public int? SongCount { get; set; }
     public string? ReleaseType { get; set; }
     public string? CoverArtUrl { get; set; }

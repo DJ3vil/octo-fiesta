@@ -367,4 +367,29 @@ public class SubsonicResponseBuilderTests
         Assert.Equal(150, json1.RootElement.GetProperty("duration").GetInt32());
         Assert.Equal(0, json2.RootElement.GetProperty("duration").GetInt32());
     }
+
+    [Fact]
+    public void ConvertAlbumToJson_UsesTheAlbumsCreated()
+    {
+        var json = (Dictionary<string, object>)_builder.ConvertAlbumToJson(new Album { Id = "ext-deezer-album-1", Title = "T",
+            Created = new DateTime(2026, 12, 18, 10, 0, 0, DateTimeKind.Utc) });
+        Assert.Equal("2026-12-18T10:00:00.0000000Z", json["created"]);
+    }
+
+    [Fact]
+    public void ConvertAlbumToXml_UsesTheAlbumsCreated()
+    {
+        XNamespace ns = "http://subsonic.org/restapi";
+        var xml = _builder.ConvertAlbumToXml(new Album { Id = "ext-deezer-album-1", Title = "T",
+            Created = new DateTime(2026, 12, 18, 10, 0, 0, DateTimeKind.Utc) }, ns);
+        Assert.Equal("2026-12-18T10:00:00.0000000Z", (string?)xml.Attribute("created"));
+    }
+
+    [Fact]
+    public void ConvertAlbumToJson_WithoutCreated_UsesNow()
+    {
+        var json = (Dictionary<string, object>)_builder.ConvertAlbumToJson(new Album { Id = "ext-deezer-album-1", Title = "T" });
+        var created = DateTime.Parse((string)json["created"], null, System.Globalization.DateTimeStyles.RoundtripKind);
+        Assert.True(Math.Abs((DateTime.UtcNow - created.ToUniversalTime()).TotalSeconds) < 60);
+    }
 }

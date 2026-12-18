@@ -763,7 +763,7 @@ public class SubsonicResponseBuilder
             ["artistId"] = album.ArtistId ?? "",
             ["songCount"] = album.SongCount ?? 0,
             ["duration"] = album.Songs?.Sum(s => s.Duration ?? 0) ?? 0,
-            ["created"] = System.DateTime.UtcNow.ToString("o"),
+            ["created"] = (album.Created ?? System.DateTime.UtcNow).ToUniversalTime().ToString("o"),
             ["isExternal"] = !album.IsLocal,
             ["displayArtist"] = album.Artist ?? "",
             ["releaseTypes"] = album.ReleaseType != null ? new List<string> { album.ReleaseType } : new List<string>(),
@@ -913,7 +913,7 @@ public class SubsonicResponseBuilder
             new XAttribute("artistId", album.ArtistId ?? string.Empty),
             new XAttribute("songCount", album.Songs?.Count > 0 ? album.Songs.Count : album.SongCount ?? 0),
             new XAttribute("duration", totalDuration),
-            new XAttribute("created", System.DateTime.UtcNow.ToString("o")),
+            new XAttribute("created", (album.Created ?? System.DateTime.UtcNow).ToUniversalTime().ToString("o")),
             new XAttribute("isExternal", (!album.IsLocal).ToString().ToLower()),
             new XAttribute("displayArtist", album.Artist ?? "")
         );

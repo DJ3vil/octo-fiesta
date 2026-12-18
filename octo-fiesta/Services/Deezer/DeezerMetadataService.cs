@@ -1,3 +1,4 @@
+using System.Globalization;
 using octo_fiesta.Services.Common;
 using octo_fiesta.Models.Domain;
 using octo_fiesta.Models.Settings;
@@ -797,6 +798,11 @@ public class DeezerMetadataService : IMusicMetadataService
                 : null,
             Year = album.TryGetProperty("release_date", out var releaseDate) 
                 ? int.TryParse(releaseDate.GetString()?.Split('-')[0], out var year) ? year : null
+                : null,
+            ReleaseDate = album.TryGetProperty("release_date", out var releaseDateEl) &&
+                          releaseDateEl.ValueKind == JsonValueKind.String &&
+                          DateOnly.TryParseExact(releaseDateEl.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDate)
+                ? parsedDate
                 : null,
             SongCount = album.TryGetProperty("nb_tracks", out var nbTracks) 
                 ? nbTracks.GetInt32() 

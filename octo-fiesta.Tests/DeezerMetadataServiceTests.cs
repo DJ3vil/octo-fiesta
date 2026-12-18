@@ -540,6 +540,26 @@ public class DeezerMetadataServiceTests
         Assert.Contains("index=500", requested[1]);
     }
 
+    [Fact]
+    public async Task GetArtistAlbums_ReadsTheReleaseDate()
+        => Assert.Equal(new DateOnly(2026, 11, 28), (await ArtistAlbumsWithDate("2026-11-28"))[0].ReleaseDate);
+
+    [Fact]
+    public async Task GetArtistAlbums_InvalidReleaseDate_LeavesItEmpty()
+        => Assert.Null((await ArtistAlbumsWithDate("0000-00-00"))[0].ReleaseDate);
+
+    private async Task<List<Album>> ArtistAlbumsWithDate(string releaseDate)
+    {
+        var body = JsonSerializer.Serialize(new
+        {
+            data = new[] { new { id = 1, title = "Album 1", release_date = releaseDate } }
+        });
+        _httpMessageHandlerMock.Protected()
+            .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        return await _service.GetArtistAlbumsAsync("deezer", "27");
+    }
+
     private void SetupHttpResponse(string content, HttpStatusCode statusCode = HttpStatusCode.OK)
     {
         _httpMessageHandlerMock
