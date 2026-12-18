@@ -59,6 +59,8 @@ builder.Services.Configure<AudiobookSettings>(
     builder.Configuration.GetSection(AudiobookSettings.SectionName));
 builder.Services.Configure<HomeNewReleasesSettings>(
     builder.Configuration.GetSection(HomeNewReleasesSettings.SectionName));
+builder.Services.Configure<SearchSectionsSettings>(
+    builder.Configuration.GetSection(SearchSectionsSettings.SectionName));
 builder.Services.AddSingleton<octo_fiesta.Services.Audiobooks.AudiobookDetector>();
 
 DownloadPathResolver.EnsureRootsExist(builder.Configuration);
@@ -101,6 +103,7 @@ builder.Services.AddSingleton(sp => new HomeNewReleasesStore(
     Path.Combine(sp.GetRequiredService<ILocalLibraryService>().GetDownloadDirectory(), ".home-new-releases.json"),
     sp.GetRequiredService<ILogger<HomeNewReleasesStore>>()));
 builder.Services.AddSingleton<HomeNewReleasesService>();
+builder.Services.AddSingleton<SearchSectionsService>();
 
 // Subsonic services
 builder.Services.AddSingleton<SubsonicRequestParser>();

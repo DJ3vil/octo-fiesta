@@ -39,6 +39,7 @@ public partial class SubsonicController : ControllerBase
     private readonly AudiobookDetector _audiobooks;
     private readonly AudiobookWishlistService? _wishlist;
     private readonly HomeNewReleasesService? _homeNewReleases;
+    private readonly SearchSectionsService? _searchSections;
     private readonly ILogger<SubsonicController> _logger;
     private readonly IHostApplicationLifetime _hostApplicationLifetime;
 
@@ -59,7 +60,8 @@ public partial class SubsonicController : ControllerBase
         ListenBrainzPlaylistService? listenBrainz = null,
         AudiobookDetector? audiobooks = null,
         AudiobookWishlistService? wishlist = null,
-        HomeNewReleasesService? homeNewReleases = null)
+        HomeNewReleasesService? homeNewReleases = null,
+        SearchSectionsService? searchSections = null)
     {
         _subsonicSettings = subsonicSettings.Value;
         _metadataService = metadataService;
@@ -77,6 +79,7 @@ public partial class SubsonicController : ControllerBase
         _audiobooks = audiobooks ?? new AudiobookDetector(Options.Create(new AudiobookSettings()));
         _wishlist = wishlist;
         _homeNewReleases = homeNewReleases;
+        _searchSections = searchSections;
         _logger = logger;
         _coverArt = coverArt ?? new ExternalCoverArtService(metadataService,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ExternalCoverArtService>.Instance,
@@ -1569,6 +1572,14 @@ public partial class SubsonicController : ControllerBase
             externalResult,
             playlistResult,
             isJson);
+
+        // Apps listed in SearchSections show provider hits in their normal sections: they split on isExternal
+        if (_searchSections?.InlinesExternal(parameters.GetValueOrDefault("u"), parameters.GetValueOrDefault("c")) == true)
+        {
+            SearchSectionsService.MarkAsLibrary(mergedSongs);
+            SearchSectionsService.MarkAsLibrary(mergedAlbums);
+            SearchSectionsService.MarkAsLibrary(mergedArtists);
+        }
 
         if (isJson)
         {
