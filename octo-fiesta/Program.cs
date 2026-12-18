@@ -6,6 +6,7 @@ using octo_fiesta.Services.Tidal;
 using octo_fiesta.Services.Yandex;
 using octo_fiesta.Services.AppleMusic;
 using octo_fiesta.Services.YouTubeMusic;
+using octo_fiesta.Services.Home;
 using octo_fiesta.Services.ListenBrainz;
 using octo_fiesta.Services.Local;
 using octo_fiesta.Services.Lyrics;
@@ -56,6 +57,8 @@ builder.Services.Configure<ListenBrainzSettings>(
     builder.Configuration.GetSection("ListenBrainz"));
 builder.Services.Configure<AudiobookSettings>(
     builder.Configuration.GetSection(AudiobookSettings.SectionName));
+builder.Services.Configure<HomeNewReleasesSettings>(
+    builder.Configuration.GetSection(HomeNewReleasesSettings.SectionName));
 builder.Services.AddSingleton<octo_fiesta.Services.Audiobooks.AudiobookDetector>();
 
 DownloadPathResolver.EnsureRootsExist(builder.Configuration);
@@ -90,6 +93,14 @@ builder.Services.AddSingleton(sp => new octo_fiesta.Services.Audiobooks.Audioboo
     sp.GetRequiredService<ILogger<octo_fiesta.Services.Audiobooks.AudiobookWishlistStore>>()));
 // The wishlist playlist of each user; does nothing while the audiobook feature is off
 builder.Services.AddSingleton<octo_fiesta.Services.Audiobooks.AudiobookWishlistService>();
+// Recent releases of each user's top artists for the apps' New Releases, refreshed in the
+// background on the user's own requests; does nothing while HomeNewReleases:Users or :Clients is empty
+builder.Services.AddSingleton<IHomeLibraryReader, HomeLibraryReader>();
+builder.Services.AddSingleton<INewReleaseFinder, NewReleaseFinder>();
+builder.Services.AddSingleton(sp => new HomeNewReleasesStore(
+    Path.Combine(sp.GetRequiredService<ILocalLibraryService>().GetDownloadDirectory(), ".home-new-releases.json"),
+    sp.GetRequiredService<ILogger<HomeNewReleasesStore>>()));
+builder.Services.AddSingleton<HomeNewReleasesService>();
 
 // Subsonic services
 builder.Services.AddSingleton<SubsonicRequestParser>();
