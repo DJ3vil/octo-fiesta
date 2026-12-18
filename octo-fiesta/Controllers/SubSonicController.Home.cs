@@ -81,7 +81,8 @@ public partial class SubsonicController
     /// <summary>
     /// The releases the library page does not hold (same artist and title): once played, a release
     /// is downloaded and scanned, and must not stand twice in the row until the next refresh. The
-    /// first one left is created at the service's current time, each next one a minute earlier.
+    /// first one left is created at the service's current time, each next one a second earlier,
+    /// so that even an album scanned a minute ago comes after them.
     /// </summary>
     private List<Album> ReleasesNotOnPage(IReadOnlyList<Album> releases, IEnumerable<(string? Artist, string? Name)> page)
     {
@@ -92,7 +93,7 @@ public partial class SubsonicController
         var now = _homeNewReleases!.UtcNow;
         for (var i = 0; i < missing.Count; i++)
         {
-            missing[i].Created = now - TimeSpan.FromMinutes(i);
+            missing[i].Created = now - TimeSpan.FromSeconds(i);
         }
 
         return missing;

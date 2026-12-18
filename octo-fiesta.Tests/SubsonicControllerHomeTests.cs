@@ -92,7 +92,7 @@ public class SubsonicControllerHomeTests : IDisposable
         var albums = Json(result).GetProperty("albumList2").GetProperty("album").EnumerateArray().ToList();
         var created = albums.Select(a => DateTimeOffset.Parse(a.GetProperty("created").GetString()!, CultureInfo.InvariantCulture)).ToList();
         Assert.Equal(Start.UtcDateTime.ToString("o"), albums[0].GetProperty("created").GetString());
-        Assert.Equal(Start.AddMinutes(-1), created[1]);
+        Assert.Equal(Start.AddSeconds(-1), created[1]);
         Assert.True(created[0] > created[1]);
         Assert.All(created.Skip(2), library => Assert.True(created[1] > library));
         Assert.Equal("2026-12-17T20:00:00Z", albums[2].GetProperty("created").GetString());
@@ -127,7 +127,7 @@ public class SubsonicControllerHomeTests : IDisposable
         Assert.Equal("true", albums[0].Attribute("isExternal")!.Value);
         Assert.Equal("2026", albums[0].Attribute("year")!.Value);
         Assert.Equal(Start.UtcDateTime.ToString("o"), albums[0].Attribute("created")!.Value);
-        Assert.Equal(Start.UtcDateTime.AddMinutes(-1).ToString("o"), albums[1].Attribute("created")!.Value);
+        Assert.Equal(Start.UtcDateTime.AddSeconds(-1).ToString("o"), albums[1].Attribute("created")!.Value);
     }
 
     [Fact]
