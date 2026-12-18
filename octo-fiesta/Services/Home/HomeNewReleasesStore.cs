@@ -93,15 +93,17 @@ public class HomeNewReleasesStore
         }
     }
 
+    // The Subsonic controller depends on the store, also with the feature off: a failure escaping
+    // here would fail every request, so none does. Only the failure's type is logged.
     private void Load()
     {
-        if (!File.Exists(_filePath))
-        {
-            return;
-        }
-
         try
         {
+            if (!File.Exists(_filePath))
+            {
+                return;
+            }
+
             var loaded = JsonSerializer.Deserialize<Dictionary<string, HomeNewReleasesEntry?>>(File.ReadAllText(_filePath), JsonOptions)
                 ?? throw new JsonException("empty document");
             foreach (var (user, entry) in loaded)
@@ -112,7 +114,7 @@ public class HomeNewReleasesStore
                 }
             }
         }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        catch (Exception ex)
         {
             _entries.Clear();
             _logger.LogWarning("Home new releases file could not be read ({Reason}), starting empty", ex.GetType().Name);
