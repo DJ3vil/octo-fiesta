@@ -91,6 +91,30 @@ public class AudiobookWishlistStore
         }
     }
 
+    /// <summary>
+    /// Removes several wishes of one owner at once. False, removing none, when one of them is
+    /// being downloaded right now.
+    /// </summary>
+    public bool RemoveAll(string owner, IReadOnlyCollection<string> albumIds)
+    {
+        lock (_lock)
+        {
+            var wishes = _wishes.Where(w => w.Owner == owner && albumIds.Contains(w.AlbumId)).ToList();
+            if (wishes.Any(w => w.State == WishState.Downloading))
+            {
+                return false;
+            }
+
+            if (wishes.Count > 0)
+            {
+                _wishes.RemoveAll(wishes.Contains);
+                Save();
+            }
+
+            return true;
+        }
+    }
+
     /// <summary>The oldest waiting wish that is due now.</summary>
     public AudiobookWish? NextDue()
     {

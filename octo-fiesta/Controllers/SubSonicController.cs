@@ -36,6 +36,7 @@ public partial class SubsonicController : ControllerBase
     private readonly ExternalCoverArtService _coverArt;
     private readonly ListenBrainzPlaylistService? _listenBrainz;
     private readonly AudiobookDetector _audiobooks;
+    private readonly AudiobookWishlistService? _wishlist;
     private readonly ILogger<SubsonicController> _logger;
     private readonly IHostApplicationLifetime _hostApplicationLifetime;
 
@@ -54,7 +55,8 @@ public partial class SubsonicController : ControllerBase
         ILyricsService? lyricsService = null,
         ExternalCoverArtService? coverArt = null,
         ListenBrainzPlaylistService? listenBrainz = null,
-        AudiobookDetector? audiobooks = null)
+        AudiobookDetector? audiobooks = null,
+        AudiobookWishlistService? wishlist = null)
     {
         _subsonicSettings = subsonicSettings.Value;
         _metadataService = metadataService;
@@ -70,6 +72,7 @@ public partial class SubsonicController : ControllerBase
         _listenBrainz = listenBrainz;
         // Without a detector the audiobook feature is off
         _audiobooks = audiobooks ?? new AudiobookDetector(Options.Create(new AudiobookSettings()));
+        _wishlist = wishlist;
         _logger = logger;
         _coverArt = coverArt ?? new ExternalCoverArtService(metadataService,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ExternalCoverArtService>.Instance,
@@ -251,6 +254,7 @@ public partial class SubsonicController : ControllerBase
 
         // The player asks for the cover as playback starts; have it ready by then
         _coverArt.Prefetch(provider!, externalId!);
+        WishPlayedAudiobookInBackground(parameters, provider!, externalId!);
 
         // Serve an already-owned copy from the library instead of re-downloading. A copy
         // below the target quality is still served right away, the upgrade runs in background.
@@ -2013,6 +2017,11 @@ public partial class SubsonicController : ControllerBase
             return ListenBrainzPlaylistIsReadOnly(parameters.GetValueOrDefault("f", "xml"));
         }
 
+        if (NamesWishlist(parameters, "playlistId"))
+        {
+            return await UpdateWishlistAsync(parameters);
+        }
+
         var pending = await ReplaceExternalSongIdsAsync(parameters, "songIdToAdd");
         return await RelayPlaylistChangeAsync("rest/updatePlaylist", parameters, pending);
     }
@@ -2029,6 +2038,11 @@ public partial class SubsonicController : ControllerBase
         if (NamesListenBrainzPlaylist(parameters, "playlistId"))
         {
             return ListenBrainzPlaylistIsReadOnly(parameters.GetValueOrDefault("f", "xml"));
+        }
+
+        if (NamesWishlist(parameters, "playlistId"))
+        {
+            return await CreateOnWishlistAsync(parameters);
         }
 
         var pending = await ReplaceExternalSongIdsAsync(parameters, "songId");
@@ -2473,6 +2487,11 @@ public partial class SubsonicController : ControllerBase
         var parameters = await ExtractAllParameters();
         var id = parameters.GetValueOrDefault("id", "");
         var format = parameters.GetValueOrDefault("f", "xml");
+        if (NamesWishlist(parameters, "id"))
+        {
+            return GetWishlist(parameters);
+        }
+
         if (PlaylistIdHelper.IsListenBrainzPlaylist(id))
         {
             var listenBrainzPlaylist = _listenBrainz?.GetPlaylist(id, parameters.GetValueOrDefault("u"));

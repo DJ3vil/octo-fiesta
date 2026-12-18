@@ -435,4 +435,42 @@ public class PlaylistIdHelperTests
     }
 
     #endregion
+
+    #region Audiobook wishlist
+
+    [Fact]
+    public void WishlistPlaylistId_RoundTripsThroughWishlistOwner()
+    {
+        var id = PlaylistIdHelper.WishlistPlaylistId("tggl");
+
+        Assert.Equal("ext-wishlist-playlist-tggl", id);
+        Assert.True(PlaylistIdHelper.IsWishlistPlaylist(id));
+        Assert.Equal("tggl", PlaylistIdHelper.WishlistOwner(id));
+        Assert.False(PlaylistIdHelper.IsExternalPlaylist(id));
+        Assert.False(PlaylistIdHelper.IsListenBrainzPlaylist(id));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("ext-wishlist-playlist-")]
+    [InlineData("ext-deezer-playlist-123")]
+    [InlineData("ext-listenbrainz-playlist-rob.weekly-jams")]
+    [InlineData("pl-1")]
+    public void IsWishlistPlaylist_OtherIds_AreNotWishlists(string? id)
+    {
+        Assert.False(PlaylistIdHelper.IsWishlistPlaylist(id));
+        Assert.Null(PlaylistIdHelper.WishlistOwner(id));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void WishlistPlaylistId_WithoutUser_Throws(string? user)
+    {
+        Assert.Throws<ArgumentException>(() => PlaylistIdHelper.WishlistPlaylistId(user!));
+    }
+
+    #endregion
 }

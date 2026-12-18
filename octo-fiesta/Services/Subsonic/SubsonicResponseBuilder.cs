@@ -36,6 +36,22 @@ public class SubsonicResponseBuilder
     }
 
     /// <summary>
+    /// Creates a successful Subsonic response without content, as updatePlaylist answers.
+    /// </summary>
+    public IActionResult CreateOkResponse(string format)
+    {
+        if (format == "json")
+        {
+            return CreateJsonResponse(new { status = "ok", version = SubsonicVersion });
+        }
+
+        var doc = new XDocument(new XElement(XNamespace.Get(SubsonicNamespace) + "subsonic-response",
+            new XAttribute("status", "ok"),
+            new XAttribute("version", SubsonicVersion)));
+        return new ContentResult { Content = doc.ToString(), ContentType = "application/xml; charset=utf-8" };
+    }
+
+    /// <summary>
     /// Creates a successful Subsonic response holding an empty element (e.g. albumInfo).
     /// </summary>
     public IActionResult CreateEmptyElementResponse(string format, string elementName)
@@ -324,7 +340,8 @@ public class SubsonicResponseBuilder
 
     /// <summary>
     /// A made-up playlist in JSON, as getPlaylists lists it or, with its entries, as getPlaylist
-    /// returns it. It is read-only (OpenSubsonic "readonly") and refreshed at "validUntil".
+    /// returns it. Read-only (OpenSubsonic "readonly") unless it is the wishlist, and refreshed
+    /// at "validUntil" when it has one.
     /// </summary>
     public Dictionary<string, object> ConvertVirtualPlaylistToJson(VirtualPlaylist playlist, bool withEntries)
     {
@@ -339,7 +356,7 @@ public class SubsonicResponseBuilder
             ["duration"] = playlist.Duration,
             ["created"] = FormatDate(playlist.Created),
             ["changed"] = FormatDate(playlist.Changed),
-            ["readonly"] = true
+            ["readonly"] = playlist.ReadOnly
         };
         if (playlist.ValidUntil is { } validUntil)
         {
@@ -372,7 +389,7 @@ public class SubsonicResponseBuilder
             new XAttribute("duration", playlist.Duration),
             new XAttribute("created", FormatDate(playlist.Created)),
             new XAttribute("changed", FormatDate(playlist.Changed)),
-            new XAttribute("readonly", "true"));
+            new XAttribute("readonly", playlist.ReadOnly ? "true" : "false"));
         if (playlist.ValidUntil is { } validUntil)
         {
             element.Add(new XAttribute("validUntil", FormatDate(validUntil)));

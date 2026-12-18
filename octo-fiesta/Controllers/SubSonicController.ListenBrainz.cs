@@ -15,9 +15,9 @@ namespace octo_fiesta.Controllers;
 public partial class SubsonicController
 {
     /// <summary>
-    /// The Subsonic server's playlists, with the ListenBrainz playlists of the user asking in
-    /// front. They are never listed for another user (the "username" parameter), since whether
-    /// the user asking may see them is the Subsonic server's to decide.
+    /// The Subsonic server's playlists, with the audiobook wishlist and the ListenBrainz playlists
+    /// of the user asking in front. They are never listed for another user (the "username"
+    /// parameter), since whether the user asking may see them is the Subsonic server's to decide.
     /// </summary>
     [HttpGet, HttpPost]
     [Route("rest/getPlaylists")]
@@ -32,8 +32,8 @@ public partial class SubsonicController
             owner = null;
         }
 
-        var listenBrainzPlaylists = _listenBrainz?.GetPlaylists(owner) ?? Array.Empty<VirtualPlaylist>();
-        if (listenBrainzPlaylists.Count == 0)
+        var playlists = WithWishlist(owner, _listenBrainz?.GetPlaylists(owner) ?? Array.Empty<VirtualPlaylist>());
+        if (playlists.Count == 0)
         {
             return await GenericEndpoint(Request.Path.Value!.TrimStart('/'));
         }
@@ -47,14 +47,15 @@ public partial class SubsonicController
 
         var isJson = format == "json" || result.ContentType?.Contains("json") == true;
         var merged = isJson
-            ? AddPlaylistsJson(result.Body, listenBrainzPlaylists)
-            : AddPlaylistsXml(result.Body, listenBrainzPlaylists);
+            ? AddPlaylistsJson(result.Body, playlists)
+            : AddPlaylistsXml(result.Body, playlists);
 
         return merged ?? File(result.Body, result.ContentType ?? $"application/{format}");
     }
 
     /// <summary>
-    /// Deletes a playlist of the Subsonic server. A ListenBrainz playlist cannot be deleted.
+    /// Deletes a playlist of the Subsonic server. A ListenBrainz playlist or the wishlist cannot
+    /// be deleted.
     /// </summary>
     [HttpGet, HttpPost]
     [Route("rest/deletePlaylist")]
@@ -65,6 +66,11 @@ public partial class SubsonicController
         if (NamesListenBrainzPlaylist(parameters, "id"))
         {
             return ListenBrainzPlaylistIsReadOnly(parameters.GetValueOrDefault("f", "xml"));
+        }
+
+        if (NamesWishlist(parameters, "id"))
+        {
+            return WishlistCannotBeDeleted(parameters);
         }
 
         return await GenericEndpoint(Request.Path.Value!.TrimStart('/'));

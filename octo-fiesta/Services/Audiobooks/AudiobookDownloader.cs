@@ -166,7 +166,8 @@ public class AudiobookDownloader : BackgroundService
         }
     }
 
-    private static bool HasAudioFiles(string folder) =>
+    /// <summary>True when the folder, or one below it, holds an audio file. Shared with the wishlist.</summary>
+    internal static bool HasAudioFiles(string folder) =>
         Directory.Exists(folder)
         && Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
             .Any(f => AudioExtensions.Contains(Path.GetExtension(f)));

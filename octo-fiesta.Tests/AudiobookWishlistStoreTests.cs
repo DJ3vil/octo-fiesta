@@ -59,6 +59,22 @@ public class AudiobookWishlistStoreTests : IDisposable
     }
 
     [Fact]
+    public void RemoveAll_OneOfThemDownloading_RemovesNothing()
+    {
+        var s = NewStore();
+        s.Add(Wish("anna", "1")); s.Add(Wish("anna", "2")); s.Add(Wish("ben", "2"));
+        s.MarkDownloading("1");
+
+        Assert.False(s.RemoveAll("anna", new[] { "1", "2" }));
+        Assert.Equal(2, s.For("anna").Count);
+
+        Assert.True(s.RemoveAll("anna", new[] { "2" }));
+        Assert.Equal("1", Assert.Single(s.For("anna")).AlbumId);
+        Assert.Single(s.For("ben"));
+        Assert.Single(NewStore().For("anna"));
+    }
+
+    [Fact]
     public void MarkFailed_SchedulesOneHourThenSixHoursThenFails()
     {
         var s = NewStore();

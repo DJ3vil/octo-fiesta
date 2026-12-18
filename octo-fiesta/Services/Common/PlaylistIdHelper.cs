@@ -94,6 +94,30 @@ public static class PlaylistIdHelper
         return $"{ListenBrainzPrefix}{listenBrainzUser}.{kind.ToLowerInvariant()}";
     }
 
+    private const string WishlistPrefix = "ext-wishlist-playlist-";
+
+    /// <summary>
+    /// The ID of a Subsonic user's audiobook wishlist, "ext-wishlist-playlist-{user}". It is not a
+    /// provider playlist: <see cref="IsExternalPlaylist"/> is false for it.
+    /// </summary>
+    public static string WishlistPlaylistId(string user)
+    {
+        if (string.IsNullOrWhiteSpace(user))
+        {
+            throw new ArgumentException("User cannot be null or empty", nameof(user));
+        }
+
+        return WishlistPrefix + user;
+    }
+
+    /// <summary>Checks if an ID is the audiobook wishlist of a user.</summary>
+    public static bool IsWishlistPlaylist(string? id) =>
+        !string.IsNullOrEmpty(id) && id.Length > WishlistPrefix.Length
+        && id.StartsWith(WishlistPrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The user a wishlist ID names, or null for any other ID.</summary>
+    public static string? WishlistOwner(string? id) => IsWishlistPlaylist(id) ? id![WishlistPrefix.Length..] : null;
+
     private static bool TryParse(string? id, out string provider, out string externalId)
     {
         provider = "";

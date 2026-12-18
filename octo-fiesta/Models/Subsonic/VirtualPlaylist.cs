@@ -4,9 +4,9 @@ using octo_fiesta.Models.Domain;
 namespace octo_fiesta.Models.Subsonic;
 
 /// <summary>
-/// A read-only playlist octo-fiesta makes up for one Subsonic user, such as a ListenBrainz
-/// Weekly Exploration. It is listed with the user's playlists but has no record on the Subsonic
-/// server: its songs are either library songs or the provider's.
+/// A playlist octo-fiesta makes up for one Subsonic user, such as a ListenBrainz Weekly
+/// Exploration or the audiobook wishlist. It is listed with the user's playlists but has no
+/// record on the Subsonic server: its songs are either library songs or the provider's.
 /// </summary>
 public class VirtualPlaylist
 {
@@ -16,6 +16,9 @@ public class VirtualPlaylist
 
     /// <summary>The Subsonic user the playlist is made for, and the only one who sees it.</summary>
     public string Owner { get; init; } = string.Empty;
+
+    /// <summary>Whether the user may change it (OpenSubsonic "readonly"); only the wishlist can be changed.</summary>
+    public bool ReadOnly { get; init; } = true;
 
     public DateTime Created { get; init; }
     public DateTime Changed { get; init; }

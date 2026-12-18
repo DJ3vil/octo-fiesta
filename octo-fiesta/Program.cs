@@ -88,6 +88,8 @@ builder.Services.AddSingleton(sp => new octo_fiesta.Services.Audiobooks.Audioboo
     Path.Combine(sp.GetRequiredService<ILocalLibraryService>().GetDownloadDirectory(), ".audiobook-wishes.json"),
     sp.GetRequiredService<TimeProvider>(),
     sp.GetRequiredService<ILogger<octo_fiesta.Services.Audiobooks.AudiobookWishlistStore>>()));
+// The wishlist playlist of each user; does nothing while the audiobook feature is off
+builder.Services.AddSingleton<octo_fiesta.Services.Audiobooks.AudiobookWishlistService>();
 
 // Subsonic services
 builder.Services.AddSingleton<SubsonicRequestParser>();
