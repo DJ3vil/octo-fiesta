@@ -87,6 +87,11 @@ public interface ILocalLibraryService
         => Task.FromResult(new LibrarySearchResult(false, null));
 
     void SetSubsonicCredentials(Dictionary<string, string> parameters);
+
+    /// <summary>
+    /// The shared download directory of the music library.
+    /// </summary>
+    string GetDownloadDirectory();
     
     /// <summary>
     /// Triggers a Subsonic library scan

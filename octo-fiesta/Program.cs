@@ -83,6 +83,11 @@ if (!string.IsNullOrWhiteSpace(trustedProxies))
 // Business services
 // Registered as Singleton to share state (mappings cache, scan debounce, download tracking, rate limiting)
 builder.Services.AddSingleton<ILocalLibraryService, LocalLibraryService>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton(sp => new octo_fiesta.Services.Audiobooks.AudiobookWishlistStore(
+    Path.Combine(sp.GetRequiredService<ILocalLibraryService>().GetDownloadDirectory(), ".audiobook-wishes.json"),
+    sp.GetRequiredService<TimeProvider>(),
+    sp.GetRequiredService<ILogger<octo_fiesta.Services.Audiobooks.AudiobookWishlistStore>>()));
 
 // Subsonic services
 builder.Services.AddSingleton<SubsonicRequestParser>();
