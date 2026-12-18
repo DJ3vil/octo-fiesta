@@ -71,7 +71,7 @@ public class NewReleaseFinder(IMusicMetadataService metadata, ILogger<NewRelease
                     .GroupBy(a => StringNormalizer.CreateComparisonKey(a.Title))
                     .Select(g => g.FirstOrDefault(a => a.IsExplicit == true) ?? g.First()));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 logger.LogWarning("New releases of {Artist} could not be read ({ErrorType})", name, ex.GetType().Name);
             }
@@ -93,7 +93,7 @@ public class NewReleaseFinder(IMusicMetadataService metadata, ILogger<NewRelease
 
         foreach (var album in selected)
         {
-            await FillSongCountAsync(album);
+            await FillSongCountAsync(album, ct);
         }
 
         return selected;
@@ -107,7 +107,7 @@ public class NewReleaseFinder(IMusicMetadataService metadata, ILogger<NewRelease
             && !string.IsNullOrEmpty(a.ExternalId));
     }
 
-    private async Task FillSongCountAsync(Album album)
+    private async Task FillSongCountAsync(Album album, CancellationToken ct)
     {
         try
         {
@@ -115,7 +115,7 @@ public class NewReleaseFinder(IMusicMetadataService metadata, ILogger<NewRelease
             if (full is null) return;
             album.SongCount = full.Songs.Count > 0 ? full.Songs.Count : (full.SongCount ?? album.SongCount);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning("Track count of {Artist} - {Title} could not be read ({ErrorType})",
                 album.Artist, album.Title, ex.GetType().Name);

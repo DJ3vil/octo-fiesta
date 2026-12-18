@@ -161,4 +161,42 @@ public class NewReleaseFinderTests
 
         Assert.Equal("Album", Assert.Single(result!).Title);
     }
+
+    [Fact]
+    public async Task Find_TimeoutOfOneArtist_IsSkipped()
+    {
+        _metadata.Setup(m => m.SearchArtistsAsync("Slow", 5)).ReturnsAsync(new List<Artist>
+        {
+            new() { Id = "ext-deezer-artist-3", Name = "Slow", ExternalId = "3" }
+        });
+        _metadata.Setup(m => m.GetArtistAlbumsAsync("deezer", "3")).ThrowsAsync(new TaskCanceledException());
+        ArtistOnDeezer("Poppy", "1", Rel("a", "Album", "album", "2026-12-01"));
+
+        var result = await Find("Slow", "Poppy");
+
+        Assert.Equal("Album", Assert.Single(result!).Title);
+    }
+
+    [Fact]
+    public async Task Find_TimeoutOnSongCount_KeepsReleaseAsIs()
+    {
+        var album = Rel("a", "Album", "album", "2026-12-01");
+        album.SongCount = 7;
+        ArtistOnDeezer("Poppy", "1", album);
+        _metadata.Setup(m => m.GetAlbumAsync("deezer", "a")).ThrowsAsync(new TaskCanceledException());
+
+        var result = await Find("Poppy");
+
+        Assert.Equal(7, Assert.Single(result!).SongCount);
+    }
+
+    [Fact]
+    public async Task Find_CancelledToken_Throws()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Finder().FindAsync(["Poppy"], _library, Today, 180, 10, cts.Token));
+    }
 }
