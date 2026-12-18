@@ -392,4 +392,57 @@ public class SubsonicResponseBuilderTests
         var created = DateTime.Parse((string)json["created"], null, System.Globalization.DateTimeStyles.RoundtripKind);
         Assert.True(Math.Abs((DateTime.UtcNow - created.ToUniversalTime()).TotalSeconds) < 60);
     }
+
+    [Fact]
+    public void ConvertAlbumToJson_SendsTheReleaseDateLikeNavidrome()
+    {
+        // Apps sort "New Releases" by the OpenSubsonic release date; an album without it sorts last
+        var json = JsonDocument.Parse(JsonSerializer.Serialize(_builder.ConvertAlbumToJson(new Album
+        {
+            Id = "ext-deezer-album-1", Title = "T", ReleaseDate = new DateOnly(2026, 12, 5)
+        }))).RootElement;
+
+        foreach (var field in new[] { "releaseDate", "originalReleaseDate" })
+        {
+            var date = json.GetProperty(field);
+            Assert.Equal(2026, date.GetProperty("year").GetInt32());
+            Assert.Equal(12, date.GetProperty("month").GetInt32());
+            Assert.Equal(5, date.GetProperty("day").GetInt32());
+        }
+    }
+
+    [Fact]
+    public void ConvertAlbumToJson_WithoutReleaseDate_LeavesTheDatesOut()
+    {
+        var json = (Dictionary<string, object>)_builder.ConvertAlbumToJson(new Album { Id = "ext-deezer-album-1", Title = "T" });
+        Assert.False(json.ContainsKey("releaseDate"));
+        Assert.False(json.ContainsKey("originalReleaseDate"));
+    }
+
+    [Fact]
+    public void ConvertAlbumToXml_SendsTheReleaseDateLikeNavidrome()
+    {
+        XNamespace ns = "http://subsonic.org/restapi";
+        var xml = _builder.ConvertAlbumToXml(new Album
+        {
+            Id = "ext-deezer-album-1", Title = "T", ReleaseDate = new DateOnly(2026, 12, 5)
+        }, ns);
+
+        foreach (var field in new[] { "releaseDate", "originalReleaseDate" })
+        {
+            var date = Assert.Single(xml.Elements(ns + field));
+            Assert.Equal("2026", (string?)date.Attribute("year"));
+            Assert.Equal("12", (string?)date.Attribute("month"));
+            Assert.Equal("5", (string?)date.Attribute("day"));
+        }
+    }
+
+    [Fact]
+    public void ConvertAlbumToXml_WithoutReleaseDate_LeavesTheDatesOut()
+    {
+        XNamespace ns = "http://subsonic.org/restapi";
+        var xml = _builder.ConvertAlbumToXml(new Album { Id = "ext-deezer-album-1", Title = "T" }, ns);
+        Assert.Empty(xml.Elements(ns + "releaseDate"));
+        Assert.Empty(xml.Elements(ns + "originalReleaseDate"));
+    }
 }

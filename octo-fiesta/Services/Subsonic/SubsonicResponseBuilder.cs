@@ -822,6 +822,13 @@ public class SubsonicResponseBuilder
 
         if (album.Year.HasValue) result["year"] = album.Year.Value;
 
+        // OpenSubsonic release date as Navidrome sends it: apps sort "New Releases" by it
+        if (album.ReleaseDate is { } date)
+        {
+            result["releaseDate"] = ReleaseDateJson(date);
+            result["originalReleaseDate"] = ReleaseDateJson(date);
+        }
+
         // Only include coverArt if the album has a cover URL (avoids broken images)
         if (album.IsLocal || !string.IsNullOrEmpty(album.CoverArtUrl))
         {
@@ -830,6 +837,15 @@ public class SubsonicResponseBuilder
 
         return result;
     }
+
+    private static Dictionary<string, object> ReleaseDateJson(DateOnly date) =>
+        new() { ["year"] = date.Year, ["month"] = date.Month, ["day"] = date.Day };
+
+    private static XElement ReleaseDateXml(XNamespace ns, string name, DateOnly date) =>
+        new(ns + name,
+            new XAttribute("year", date.Year),
+            new XAttribute("month", date.Month),
+            new XAttribute("day", date.Day));
 
     /// <summary>
     /// Converts an Artist domain model to Subsonic JSON format.
@@ -980,6 +996,11 @@ public class SubsonicResponseBuilder
         if (!string.IsNullOrEmpty(album.Genre))
         {
             element.Add(new XAttribute("genre", album.Genre));
+        }
+
+        if (album.ReleaseDate is { } date)
+        {
+            element.Add(ReleaseDateXml(ns, "releaseDate", date), ReleaseDateXml(ns, "originalReleaseDate", date));
         }
 
         return element;
