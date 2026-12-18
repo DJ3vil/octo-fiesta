@@ -151,6 +151,55 @@ public class SubsonicControllerHomeTests : IDisposable
         Assert.Equal(4, Json(result).GetProperty("albumList2").GetProperty("album").GetArrayLength());
     }
 
+    // ---- a release the library holds by now stands there once ----
+
+    [Fact]
+    public async Task ByYear_ReleaseNowInTheLibrary_StandsOnlyAsTheLibraryAlbum_Json()
+    {
+        _navidrome.Respond("rest/getAlbumList2", AlbumsJson(("lib-a", "DJ3vil", "Album lib-a"), ("lib-p", "Poppy", "Newer Album")));
+
+        var result = await Controller(NarjoNewReleases, Service()).GetAlbumList2();
+
+        var albums = Json(result).GetProperty("albumList2").GetProperty("album");
+        Assert.Equal(new[] { "ext-deezer-album-1", "lib-a", "lib-p" }, Ids(albums));
+        Assert.Equal(Start.UtcDateTime.ToString("o"), albums[0].GetProperty("created").GetString());
+    }
+
+    [Fact]
+    public async Task ByYear_ReleaseNowInTheLibrary_StandsOnlyAsTheLibraryAlbum_Xml()
+    {
+        _navidrome.Respond("rest/getAlbumList2", _ => Xml(AlbumsXml(("lib-a", "DJ3vil", "Album lib-a"), ("lib-p", "Poppy", "Newer Album"))));
+
+        var result = await Controller("?u=dj3vil&c=Narjo&type=byYear&fromYear=2026&toYear=2026&size=500&offset=0", Service()).GetAlbumList2();
+
+        var doc = XDocument.Parse(Assert.IsType<ContentResult>(result).Content!);
+        var albums = doc.Root!.Elements().Single(e => e.Name.LocalName == "albumList2").Elements().ToList();
+        Assert.Equal(new[] { "ext-deezer-album-1", "lib-a", "lib-p" }, albums.Select(a => a.Attribute("id")!.Value));
+        Assert.Equal(Start.UtcDateTime.ToString("o"), albums[0].Attribute("created")!.Value);
+    }
+
+    [Fact]
+    public async Task ByYear_EveryReleaseInTheLibrary_PassesThroughUnchanged_Json()
+    {
+        var body = AlbumsJson(("lib-p", "POPPY", "Newer Album"), ("lib-q", "Poppy", "new album"), ("lib-a", "DJ3vil", "Album lib-a"));
+        _navidrome.Respond("rest/getAlbumList2", body);
+
+        var result = await Controller(NarjoNewReleases, Service()).GetAlbumList2();
+
+        Assert.Equal(body, Encoding.UTF8.GetString(Assert.IsType<FileContentResult>(result).FileContents));
+    }
+
+    [Fact]
+    public async Task ByYear_EveryReleaseInTheLibrary_PassesThroughUnchanged_Xml()
+    {
+        var body = AlbumsXml(("lib-p", "POPPY", "Newer Album"), ("lib-q", "Poppy", "new album"), ("lib-a", "DJ3vil", "Album lib-a"));
+        _navidrome.Respond("rest/getAlbumList2", _ => Xml(body));
+
+        var result = await Controller("?u=dj3vil&c=Narjo&type=byYear&fromYear=2026&toYear=2026&size=500&offset=0", Service()).GetAlbumList2();
+
+        Assert.Equal(body, Encoding.UTF8.GetString(Assert.IsType<FileContentResult>(result).FileContents));
+    }
+
     // ---- everything else stays as it is ----
 
     [Theory]
@@ -281,18 +330,25 @@ public class SubsonicControllerHomeTests : IDisposable
     }
 
     private static string LibraryJson(params string[] ids) =>
+        AlbumsJson(ids.Select(id => (id, "DJ3vil", $"Album {id}")).ToArray());
+
+    private static string AlbumsJson(params (string Id, string Artist, string Name)[] albums) =>
         """{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome","serverVersion":"0.58.0","openSubsonic":true,"albumList2":{"album":["""
-        + string.Join(",", ids.Select(id =>
-            $$"""{"id":"{{id}}","name":"Album {{id}}","artist":"DJ3vil","artistId":"ar-1","songCount":8,"created":"2026-12-17T20:00:00Z","year":2026}"""))
+        + string.Join(",", albums.Select(a =>
+            $$"""{"id":"{{a.Id}}","name":"{{a.Name}}","artist":"{{a.Artist}}","artistId":"ar-1","songCount":8,"created":"2026-12-17T20:00:00Z","year":2026}"""))
         + "]}}}";
 
-    private static HttpResponseMessage LibraryXml(params string[] ids) => new(HttpStatusCode.OK)
+    private static HttpResponseMessage LibraryXml(params string[] ids) =>
+        Xml(AlbumsXml(ids.Select(id => (id, "DJ3vil", $"Album {id}")).ToArray()));
+
+    private static string AlbumsXml(params (string Id, string Artist, string Name)[] albums) =>
+        """<subsonic-response xmlns="http://subsonic.org/restapi" status="ok" version="1.16.1" type="navidrome"><albumList2>"""
+        + string.Concat(albums.Select(a => $"""<album id="{a.Id}" name="{a.Name}" artist="{a.Artist}" created="2026-12-17T20:00:00Z" year="2026"/>"""))
+        + "</albumList2></subsonic-response>";
+
+    private static HttpResponseMessage Xml(string body) => new(HttpStatusCode.OK)
     {
-        Content = new StringContent(
-            """<subsonic-response xmlns="http://subsonic.org/restapi" status="ok" version="1.16.1" type="navidrome"><albumList2>"""
-            + string.Concat(ids.Select(id => $"""<album id="{id}" name="Album {id}" artist="DJ3vil" created="2026-12-17T20:00:00Z" year="2026"/>"""))
-            + "</albumList2></subsonic-response>",
-            Encoding.UTF8, "application/xml")
+        Content = new StringContent(body, Encoding.UTF8, "application/xml")
     };
 
     private static IEnumerable<string?> Ids(JsonElement albums) =>

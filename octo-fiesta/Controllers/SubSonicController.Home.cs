@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.Mvc;
 using octo_fiesta.Models.Domain;
+using octo_fiesta.Services.Home;
 
 namespace octo_fiesta.Controllers;
 
@@ -16,9 +17,10 @@ public partial class SubsonicController
 {
     /// <summary>
     /// The Subsonic server's album list. When an enabled user and app ask for the first page of
-    /// albums by year, the user's releases of those years are put in front, each created just
-    /// before the answer, since the apps order the row by created. Every other request (Music
-    /// Assistant reads this list for its library sync) gets the server's answer unchanged.
+    /// albums by year, the user's releases of those years that the page does not hold yet are put
+    /// in front, each created just before the answer, since the apps order the row by created.
+    /// Every other request (Music Assistant reads this list for its library sync) gets the
+    /// server's answer unchanged.
     /// </summary>
     [HttpGet, HttpPost]
     [Route("rest/getAlbumList2")]
@@ -50,8 +52,7 @@ public partial class SubsonicController
 
     /// <summary>
     /// The user's releases of the requested years, newest first, when an enabled user and app ask
-    /// for the first page of albums by year in JSON or XML; empty for any other request. The first
-    /// is created at the service's current time, each next one a minute earlier.
+    /// for the first page of albums by year in JSON or XML; empty for any other request.
     /// </summary>
     private IReadOnlyList<Album> NewReleasesFor(Dictionary<string, string> parameters)
     {
@@ -72,18 +73,29 @@ public partial class SubsonicController
         }
 
         var (first, last) = (Math.Min(fromYear, toYear), Math.Max(fromYear, toYear));
-        var releases = _homeNewReleases.Get(user)
+        return _homeNewReleases.Get(user)
             .Where(album => album.ReleaseDate is { Year: var year } && year >= first && year <= last)
             .ToList();
+    }
+
+    /// <summary>
+    /// The releases the library page does not hold (same artist and title): once played, a release
+    /// is downloaded and scanned, and must not stand twice in the row until the next refresh. The
+    /// first one left is created at the service's current time, each next one a minute earlier.
+    /// </summary>
+    private List<Album> ReleasesNotOnPage(IReadOnlyList<Album> releases, IEnumerable<(string? Artist, string? Name)> page)
+    {
+        var held = page.Select(album => HomeLibraryReader.AlbumKey(album.Artist, album.Name)).ToHashSet();
+        var missing = releases.Where(album => !held.Contains(HomeLibraryReader.AlbumKey(album.Artist, album.Title))).ToList();
 
         // UtcNow is of kind Utc, so created is written as that very time
-        var now = _homeNewReleases.UtcNow;
-        for (var i = 0; i < releases.Count; i++)
+        var now = _homeNewReleases!.UtcNow;
+        for (var i = 0; i < missing.Count; i++)
         {
-            releases[i].Created = now - TimeSpan.FromMinutes(i);
+            missing[i].Created = now - TimeSpan.FromMinutes(i);
         }
 
-        return releases;
+        return missing;
     }
 
     private static bool TryReadInt(string? value, out int number) =>
@@ -110,21 +122,30 @@ public partial class SubsonicController
             return null;
         }
 
-        if (response["albumList2"] is not JsonObject list)
+        var list = response["albumList2"] as JsonObject;
+        var entries = list?["album"] as JsonArray;
+        var missing = ReleasesNotOnPage(albums, entries?.OfType<JsonObject>()
+            .Select(album => (JsonText(album["artist"]), JsonText(album["name"]))) ?? []);
+        if (missing.Count == 0)
+        {
+            return null;
+        }
+
+        if (list == null)
         {
             list = new JsonObject();
             response["albumList2"] = list;
         }
 
-        if (list["album"] is not JsonArray entries)
+        if (entries == null)
         {
             entries = new JsonArray();
             list["album"] = entries;
         }
 
-        for (var i = 0; i < albums.Count; i++)
+        for (var i = 0; i < missing.Count; i++)
         {
-            entries.Insert(i, JsonSerializer.SerializeToNode(_responseBuilder.ConvertAlbumToJson(albums[i])));
+            entries.Insert(i, JsonSerializer.SerializeToNode(_responseBuilder.ConvertAlbumToJson(missing[i])));
         }
 
         return Content(root.ToJsonString(), "application/json; charset=utf-8");
@@ -149,13 +170,23 @@ public partial class SubsonicController
 
         var ns = root.Name.Namespace;
         var list = root.Elements().FirstOrDefault(e => e.Name.LocalName == "albumList2");
+        var missing = ReleasesNotOnPage(albums, list?.Elements().Where(e => e.Name.LocalName == "album")
+            .Select(album => (album.Attribute("artist")?.Value, album.Attribute("name")?.Value)) ?? []);
+        if (missing.Count == 0)
+        {
+            return null;
+        }
+
         if (list == null)
         {
             list = new XElement(ns + "albumList2");
             root.Add(list);
         }
 
-        list.AddFirst(albums.Select(a => _responseBuilder.ConvertAlbumToXml(a, ns)));
+        list.AddFirst(missing.Select(a => _responseBuilder.ConvertAlbumToXml(a, ns)));
         return new ContentResult { Content = root.Document!.ToString(), ContentType = "application/xml; charset=utf-8" };
     }
+
+    private static string? JsonText(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 }
