@@ -189,7 +189,7 @@ public class AudiobookWishlistStore
             var json = File.ReadAllText(_filePath);
             var loaded = JsonSerializer.Deserialize<List<AudiobookWish>>(json, JsonOptions)
                 ?? throw new JsonException("empty document");
-            _wishes.AddRange(loaded.Where(w => !string.IsNullOrEmpty(w.Owner) && !string.IsNullOrEmpty(w.AlbumId)));
+            _wishes.AddRange(loaded.Where(w => w != null && !string.IsNullOrEmpty(w.Owner) && !string.IsNullOrEmpty(w.AlbumId)));
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {

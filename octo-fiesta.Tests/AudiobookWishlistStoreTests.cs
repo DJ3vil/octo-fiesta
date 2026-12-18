@@ -142,6 +142,14 @@ public class AudiobookWishlistStoreTests : IDisposable
     }
 
     [Fact]
+    public void Store_NullElementInFile_IsSkippedWithoutThrowing()
+    {
+        File.WriteAllText(File_, "[null, {\"Owner\":\"anna\",\"AlbumId\":\"1\"}]");
+        var s = NewStore();
+        Assert.Equal("1", Assert.Single(s.For("anna")).AlbumId);
+    }
+
+    [Fact]
     public void NextDue_ReturnsOldestWaiting()
     {
         var s = NewStore();
