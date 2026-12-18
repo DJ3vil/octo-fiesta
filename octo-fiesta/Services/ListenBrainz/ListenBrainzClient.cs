@@ -12,6 +12,9 @@ public record ListenBrainzPlaylistInfo(string Mbid, string Title, string SourceP
 /// <summary>A track of a ListenBrainz playlist, as its JSPF gives it.</summary>
 public record ListenBrainzTrack(string Title, string Artist, IReadOnlyList<string> Artists, string? Album, int? Duration, string? RecordingMbid);
 
+/// <summary>An artist the listener plays and how often.</summary>
+public record ListenBrainzArtistCount(string Name, long Listens);
+
 /// <summary>A release of an artist the listener plays.</summary>
 public record ListenBrainzRelease(string Artist, string Name, DateOnly Date, string? PrimaryType);
 
@@ -74,6 +77,38 @@ public class ListenBrainzClient
             .Where(p => kinds.Contains(p.SourcePatch, StringComparer.OrdinalIgnoreCase))
             .GroupBy(p => p.SourcePatch.ToLowerInvariant())
             .ToDictionary(g => g.Key, g => g.OrderByDescending(p => p.Created).First());
+    }
+
+    /// <summary>The listener's most played artists of the last quarter, most played first; null on failure.</summary>
+    public async Task<List<ListenBrainzArtistCount>?> GetTopArtistsAsync(string user, int count, CancellationToken cancellationToken)
+    {
+        using var doc = await GetJsonAsync(
+            $"1/stats/user/{Uri.EscapeDataString(user)}/artists?range=quarter&count={count}", cancellationToken);
+        return doc == null ? null : ParseTopArtists(doc.RootElement);
+    }
+
+    internal static List<ListenBrainzArtistCount> ParseTopArtists(JsonElement root)
+    {
+        var result = new List<ListenBrainzArtistCount>();
+        var payload = root.TryGetProperty("payload", out var p) ? p : root;
+        if (!payload.TryGetProperty("artists", out var artists) || artists.ValueKind != JsonValueKind.Array)
+        {
+            return result;
+        }
+
+        foreach (var artist in artists.EnumerateArray())
+        {
+            var name = GetString(artist, "artist_name");
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            var listens = artist.TryGetProperty("listen_count", out var l) && l.TryGetInt64(out var n) ? n : 0;
+            result.Add(new ListenBrainzArtistCount(name.Trim(), listens));
+        }
+
+        return result;
     }
 
     internal static List<ListenBrainzPlaylistInfo> ParseCreatedFor(JsonElement root)
@@ -228,6 +263,12 @@ public class ListenBrainzClient
                 {
                     _logger.LogWarning("ListenBrainz answered {Status} for {Path}", (int)response.StatusCode, path);
                     return null;
+                }
+
+                if (response.StatusCode == HttpStatusCode.NoContent)
+                {
+                    // Nothing computed yet (e.g. statistics): an empty document, so the parsers find no entries.
+                    return JsonDocument.Parse("{}");
                 }
 
                 var body = await response.Content.ReadAsStreamAsync(cancellationToken);

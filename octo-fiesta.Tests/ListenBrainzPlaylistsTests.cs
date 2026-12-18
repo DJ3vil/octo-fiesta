@@ -406,6 +406,52 @@ public class ListenBrainzPlaylistsTests
         Assert.False(PlaylistIdHelper.IsListenBrainzPlaylist("ext-deezer-playlist-1"));
     }
 
+    // ---- top artists ----
+
+    private ListenBrainzClient Client()
+        => new(TidalTestFactory.HttpClientFactory(_listenBrainz),
+            Options.Create(new ListenBrainzSettings { ApiUrl = "http://lb" }), NullLogger<ListenBrainzClient>.Instance);
+
+    [Fact]
+    public async Task GetTopArtists_ReadsNamesAndCounts()
+    {
+        _listenBrainz.Respond("stats/user/", """{"payload":{"artists":[{"artist_name":"Rain Paris","listen_count":173},{"artist_name":"NerdOut","listen_count":90}]}}""");
+
+        var artists = await Client().GetTopArtistsAsync("appealing7888", 50, CancellationToken.None);
+
+        Assert.Equal(new[] { new ListenBrainzArtistCount("Rain Paris", 173), new ListenBrainzArtistCount("NerdOut", 90) }, artists);
+        Assert.Contains("1/stats/user/appealing7888/artists?range=quarter&count=50", _listenBrainz.Requests[0].RequestUri!.ToString());
+    }
+
+    [Fact]
+    public async Task GetTopArtists_NoContent_IsEmpty()
+    {
+        _listenBrainz.Respond("stats/user/", "", System.Net.HttpStatusCode.NoContent);
+
+        var artists = await Client().GetTopArtistsAsync("appealing7888", 50, CancellationToken.None);
+
+        Assert.NotNull(artists);
+        Assert.Empty(artists);
+    }
+
+    [Fact]
+    public async Task GetTopArtists_Error_IsNull()
+    {
+        _listenBrainz.Respond("stats/user/", "boom", System.Net.HttpStatusCode.InternalServerError);
+
+        Assert.Null(await Client().GetTopArtistsAsync("appealing7888", 50, CancellationToken.None));
+    }
+
+    [Fact]
+    public void OtherParsers_ReadAnEmptyDocumentAsEmpty()
+    {
+        var root = JsonDocument.Parse("{}").RootElement;
+
+        Assert.Empty(ListenBrainzClient.ParseCreatedFor(root));
+        Assert.Empty(ListenBrainzClient.ParsePlaylistTracks(root));
+        Assert.Empty(ListenBrainzClient.ParseFreshReleases(root, new DateOnly(2026, 12, 18), 14));
+    }
+
     // ---- helpers ----
 
     private ListenBrainzPlaylistService Service(ListenBrainzSettings settings)
