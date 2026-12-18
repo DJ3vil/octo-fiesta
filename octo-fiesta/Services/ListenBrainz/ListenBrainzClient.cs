@@ -79,11 +79,15 @@ public class ListenBrainzClient
             .ToDictionary(g => g.Key, g => g.OrderByDescending(p => p.Created).First());
     }
 
-    /// <summary>The listener's most played artists of the last quarter, most played first; null on failure.</summary>
+    /// <summary>
+    /// The listener's most played artists of the last quarter, most played first; empty when
+    /// ListenBrainz has computed none yet (no content), null on failure.
+    /// </summary>
     public async Task<List<ListenBrainzArtistCount>?> GetTopArtistsAsync(string user, int count, CancellationToken cancellationToken)
     {
         using var doc = await GetJsonAsync(
-            $"1/stats/user/{Uri.EscapeDataString(user)}/artists?range=quarter&count={count}", cancellationToken);
+            $"1/stats/user/{Uri.EscapeDataString(user)}/artists?range=quarter&count={count}", cancellationToken,
+            noContentIsEmpty: true);
         return doc == null ? null : ParseTopArtists(doc.RootElement);
     }
 
@@ -227,7 +231,12 @@ public class ListenBrainzClient
             .ToList();
     }
 
-    private async Task<JsonDocument?> GetJsonAsync(string path, CancellationToken cancellationToken)
+    /// <summary>
+    /// The answer to a GET. A "no content" answer is an empty document only where
+    /// <paramref name="noContentIsEmpty"/> says so (statistics not computed yet); elsewhere it
+    /// fails to parse, so callers keep what they had.
+    /// </summary>
+    private async Task<JsonDocument?> GetJsonAsync(string path, CancellationToken cancellationToken, bool noContentIsEmpty = false)
     {
         var url = $"{_settings.ApiUrl.TrimEnd('/')}/{path}";
         for (var attempt = 0; attempt < 2; attempt++)
@@ -265,9 +274,9 @@ public class ListenBrainzClient
                     return null;
                 }
 
-                if (response.StatusCode == HttpStatusCode.NoContent)
+                if (noContentIsEmpty && response.StatusCode == HttpStatusCode.NoContent)
                 {
-                    // Nothing computed yet (e.g. statistics): an empty document, so the parsers find no entries.
+                    // Nothing computed yet: an empty document, so the parser finds no entries.
                     return JsonDocument.Parse("{}");
                 }
 

@@ -178,6 +178,19 @@ public class ListenBrainzPlaylistsTests
     }
 
     [Fact]
+    public async Task Refresh_WhenListenBrainzAnswersNoContent_KeepsThePreviousPlaylists()
+    {
+        // Only the statistics read "no content" as "nothing yet"; here it fails, as before
+        _listenBrainz.Respond("playlists/createdfor", "", System.Net.HttpStatusCode.NoContent);
+        var service = Service(FreshReleasesOff());
+        var previous = new VirtualPlaylist { Id = ExplorationId, Name = "old", Owner = "admin" };
+        service.Store("admin", new[] { previous });
+
+        Assert.False(await service.RefreshAllAsync(CancellationToken.None));
+        Assert.Same(previous, Assert.Single(service.GetPlaylists("admin")));
+    }
+
+    [Fact]
     public async Task FreshReleases_OneSongPerRelease_TitleTrackOfASingle_FirstSongOfAnAlbum_LibraryFirst()
     {
         _listenBrainz.Respond("fresh_releases", FreshReleasesJsonRelativeToToday());
