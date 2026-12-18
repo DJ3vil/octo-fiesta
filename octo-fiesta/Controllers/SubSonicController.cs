@@ -183,10 +183,11 @@ public partial class SubsonicController : ControllerBase
                 _logger.LogWarning(ex, "Playlist link lookup failed for {Link}, falling back to text search", cleanQuery);
             }
 
+            // It stays in the albums: apps filter their playlists by the search term, which a link never matches
             if (linkedPlaylist != null)
             {
                 return await MergeSearchResultsAsync((null, null, false), new SearchResult(),
-                    new List<ExternalPlaylist> { linkedPlaylist }, format, parameters, pending);
+                    new List<ExternalPlaylist> { linkedPlaylist }, format, parameters);
             }
         }
 

@@ -238,6 +238,20 @@ public class SubsonicControllerSearchSectionsTests
     }
 
     [Fact]
+    public async Task Search_PlaylistLink_KeepsThePlaylistInAlbums()
+    {
+        // The app filters its playlists by the search term, which a link never matches
+        var service = Playlists();
+        var metadata = Metadata();
+        metadata.Setup(x => x.GetPlaylistByUrlAsync(It.IsAny<Uri>())).ReturnsAsync(Witcher());
+        var search = CreateController("?query=https%3A%2F%2Fwww.deezer.com%2Fplaylist%2F77&f=json&u=dj3vil&p=secret&c=Narjo",
+            service, xml: false, metadata).Search3();
+
+        Assert.Contains("ext-deezer-playlist-77", await AlbumIds(search));
+        AssertUnchanged(await GetPlaylists(service, OwnPlaylists));
+    }
+
+    [Fact]
     public async Task GetPlaylists_RightAfterSearch_ListsDeezerPlaylistsLast_Json()
     {
         var service = Playlists();
