@@ -61,17 +61,25 @@ public class SubsonicControllerSearchSectionsTests
     private static SubsonicController CreateController(string query, SearchSectionsSettings sections, bool xml)
         => CreateController(query, new SearchSectionsService(Options.Create(sections), TimeProvider.System), xml, Metadata());
 
-    /// <summary>A controller for one request; controllers of one test share the service, as requests do.</summary>
+    /// <summary>
+    /// A controller for one request; controllers of one test share the service, as requests do.
+    /// The Subsonic server answers a search once <paramref name="searchAnswer"/> lets it.
+    /// </summary>
     private static SubsonicController CreateController(string query, SearchSectionsService sections, bool xml,
-        Mock<IMusicMetadataService> metadata, string path = "/rest/search3.view")
+        Mock<IMusicMetadataService> metadata, string path = "/rest/search3.view", Func<Task>? searchAnswer = null)
     {
         var settings = Options.Create(new SubsonicSettings { Url = "http://localhost:4533" });
         var handler = new Mock<HttpMessageHandler>();
         handler.Protected()
             .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
-            .ReturnsAsync((HttpRequestMessage req, CancellationToken _) =>
+            .Returns(async (HttpRequestMessage req, CancellationToken _) =>
             {
                 var playlists = req.RequestUri!.AbsolutePath.Contains("getPlaylists");
+                if (!playlists && searchAnswer != null)
+                {
+                    await searchAnswer();
+                }
+
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = xml
@@ -349,6 +357,29 @@ public class SubsonicControllerSearchSectionsTests
         await search;
 
         Assert.Equal("ext-deezer-playlist-77", JsonPlaylists(await getPlaylists)[1].GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task GetPlaylists_EmptyQuerySearchRunning_DoesNotWait()
+    {
+        // A library sync sends search3 with an empty query, which never brings provider playlists
+        var service = Playlists();
+        service.MaxWait = TimeSpan.FromSeconds(5);
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var search = CreateController("?query=&f=json&u=dj3vil&p=secret&c=Narjo", service, xml: false, Metadata(),
+            searchAnswer: () => { asked.TrySetResult(); return answer.Task; }).Search3();
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        try
+        {
+            AssertUnchanged(await GetPlaylists(service, OwnPlaylists).WaitAsync(TimeSpan.FromSeconds(2)));
+        }
+        finally
+        {
+            answer.SetResult();
+            await search;
+        }
     }
 
     [Fact]

@@ -120,12 +120,6 @@ public partial class SubsonicController : ControllerBase
         var parameters = await ExtractAllParameters();
         var query = parameters.GetValueOrDefault("query", "");
         var format = parameters.GetValueOrDefault("f", "xml");
-        // Apps that list a search's provider playlists with their playlists get them from the next getPlaylists
-        var user = parameters.GetValueOrDefault("u");
-        var client = parameters.GetValueOrDefault("c");
-        using var pending = _searchSections?.KeepsPlaylists(user, client) == true
-            ? _searchSections.BeginSearch(user!, client!)
-            : null;
         
         var cleanQuery = query.Trim().Trim('"');
         
@@ -142,6 +136,14 @@ public partial class SubsonicController : ControllerBase
                 return _responseBuilder.CreateResponse(format, "searchResult3", new { });
             }
         }
+
+        // Apps that list a search's provider playlists with their playlists get them from the next
+        // getPlaylists. An empty query (a library sync) never finds any, so getPlaylists does not wait for it.
+        var user = parameters.GetValueOrDefault("u");
+        var client = parameters.GetValueOrDefault("c");
+        using var pending = _searchSections?.KeepsPlaylists(user, client) == true
+            ? _searchSections.BeginSearch(user!, client!)
+            : null;
 
         // A barcode (UPC/EAN) query asks for the one album carrying it, e.g. a client
         // resolving a MusicBrainz release; a text search on the digits would only add noise.
