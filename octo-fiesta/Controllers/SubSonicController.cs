@@ -12,6 +12,7 @@ using octo_fiesta.Models.Subsonic;
 using octo_fiesta.Services;
 using octo_fiesta.Services.Audiobooks;
 using octo_fiesta.Services.Common;
+using octo_fiesta.Services.Home;
 using octo_fiesta.Services.ListenBrainz;
 using octo_fiesta.Services.Local;
 using octo_fiesta.Services.Lyrics;
@@ -37,6 +38,7 @@ public partial class SubsonicController : ControllerBase
     private readonly ListenBrainzPlaylistService? _listenBrainz;
     private readonly AudiobookDetector _audiobooks;
     private readonly AudiobookWishlistService? _wishlist;
+    private readonly HomeNewReleasesService? _homeNewReleases;
     private readonly ILogger<SubsonicController> _logger;
     private readonly IHostApplicationLifetime _hostApplicationLifetime;
 
@@ -56,7 +58,8 @@ public partial class SubsonicController : ControllerBase
         ExternalCoverArtService? coverArt = null,
         ListenBrainzPlaylistService? listenBrainz = null,
         AudiobookDetector? audiobooks = null,
-        AudiobookWishlistService? wishlist = null)
+        AudiobookWishlistService? wishlist = null,
+        HomeNewReleasesService? homeNewReleases = null)
     {
         _subsonicSettings = subsonicSettings.Value;
         _metadataService = metadataService;
@@ -73,6 +76,7 @@ public partial class SubsonicController : ControllerBase
         // Without a detector the audiobook feature is off
         _audiobooks = audiobooks ?? new AudiobookDetector(Options.Create(new AudiobookSettings()));
         _wishlist = wishlist;
+        _homeNewReleases = homeNewReleases;
         _logger = logger;
         _coverArt = coverArt ?? new ExternalCoverArtService(metadataService,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ExternalCoverArtService>.Instance,
@@ -92,11 +96,13 @@ public partial class SubsonicController : ControllerBase
     {
         return Ok(new { status = "ok" });
     }
-    // Extract all parameters (query + body) and capture credentials for server-to-server calls
+    // Extract all parameters (query + body) and capture credentials for server-to-server calls.
+    // Any request of an enabled user may start the background refresh of the user's new releases.
     private async Task<Dictionary<string, string>> ExtractAllParameters()
     {
         var parameters = await _requestParser.ExtractAllParametersAsync(Request);
         _localLibraryService.SetSubsonicCredentials(parameters);
+        _homeNewReleases?.Touch(parameters);
         return parameters;
     }
 
