@@ -40,10 +40,31 @@ public class AudiobookDownloaderTests : IDisposable
                 return path;
             });
 
-        _downloader = new AudiobookDownloader(_store, _download.Object, _metadata.Object,
+        _downloader = new TestDownloader(this, _store, _download.Object, _metadata.Object,
             Options.Create(new AudiobookSettings { DownloadPath = _root }),
             NullLogger<AudiobookDownloader>.Instance);
     }
+
+    private sealed class TestDownloader(AudiobookDownloaderTests t, AudiobookWishlistStore store, IDownloadService dl,
+        IMusicMetadataService md, IOptions<AudiobookSettings> o, Microsoft.Extensions.Logging.ILogger<AudiobookDownloader> log)
+        : AudiobookDownloader(store, dl, md, o, log)
+    {
+        protected override void MoveDirectory(string source, string destination)
+        {
+            if (t._failFirstMove) { t._failFirstMove = false; throw new IOException("cross-device"); }
+            base.MoveDirectory(source, destination);
+        }
+
+        protected override void CopyFile(string source, string destination)
+        {
+            if (++t._copyCalls == t._failCopyOn) throw new IOException("copy failed");
+            base.CopyFile(source, destination);
+        }
+    }
+
+    private bool _failFirstMove;
+    private int _copyCalls;
+    private int _failCopyOn;
 
     public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
 
@@ -217,5 +238,91 @@ public class AudiobookDownloaderTests : IDisposable
         await _downloader.ProcessNextAsync(default);
 
         Assert.True(Assert.Single(_store.For("tggl")).Error!.Length <= 200);
+    }
+
+    private string Partial => Path.Combine(_root, "Paw Patrol", "Paw Patrol", ".133 - Rüsselchens Rettung.partial");
+
+    [Fact]
+    public async Task ProcessNext_MoveFailsWithIOException_FallsBackToCopyAndRename()
+    {
+        _failFirstMove = true;
+        Wish("tggl");
+
+        await _downloader.ProcessNextAsync(default);
+
+        Assert.Equal(4, Directory.GetFiles(Target).Length);
+        Assert.False(Directory.Exists(Partial));
+        Assert.False(Directory.Exists(Work));
+        Assert.Empty(_store.For("tggl"));
+    }
+
+    [Fact]
+    public async Task ProcessNext_FallbackCopyFailsInTheMiddle_LeavesNoTargetNorSibling()
+    {
+        _failFirstMove = true;
+        _failCopyOn = 3;
+        Wish("tggl");
+
+        await _downloader.ProcessNextAsync(default);
+
+        Assert.False(Directory.Exists(Target));
+        Assert.False(Directory.Exists(Partial));
+        Assert.False(Directory.Exists(Work));
+        var wish = Assert.Single(_store.For("tggl"));
+        Assert.Equal(WishState.Waiting, wish.State);
+        Assert.Equal(1, wish.Attempts);
+    }
+
+    [Fact]
+    public async Task ProcessNext_ExistingTargetWithoutAudio_KeepsExtraFiles()
+    {
+        Directory.CreateDirectory(Target);
+        File.WriteAllText(Path.Combine(Target, "cover.jpg"), "img");
+        Wish("tggl");
+
+        await _downloader.ProcessNextAsync(default);
+
+        Assert.Equal(5, Directory.GetFiles(Target).Length);
+        Assert.True(File.Exists(Path.Combine(Target, "cover.jpg")));
+        Assert.Empty(_store.For("tggl"));
+    }
+
+    [Fact]
+    public async Task ProcessNext_ErrorWithUrl_StoresNoUrl()
+    {
+        _onDownload = () => throw new HttpRequestException("GET https://cdn.example/a.mp3?token=SECRET failed");
+        Wish("tggl");
+
+        await _downloader.ProcessNextAsync(default);
+
+        var error = Assert.Single(_store.For("tggl")).Error!;
+        Assert.DoesNotContain("SECRET", error);
+        Assert.Contains("<url>", error);
+    }
+
+    [Fact]
+    public async Task ProcessNext_AlbumWithoutSongs_FailsWithoutCreatingTarget()
+    {
+        _metadata.Setup(m => m.GetAlbumAsync("deezer", "633218621")).ReturnsAsync(NewAlbum("633218621", 0));
+        Wish("tggl");
+
+        await _downloader.ProcessNextAsync(default);
+
+        Assert.False(Directory.Exists(Target));
+        var wish = Assert.Single(_store.For("tggl"));
+        Assert.Equal("album has no chapters", wish.Error);
+        Assert.Equal(1, wish.Attempts);
+    }
+
+    [Fact]
+    public async Task ProcessNext_NonNumericAlbumId_FailsWithoutTouchingFileSystem()
+    {
+        Wish("tggl", "../evil");
+
+        Assert.True(await _downloader.ProcessNextAsync(default));
+
+        Assert.Equal("invalid album id", Assert.Single(_store.For("tggl")).Error);
+        Assert.False(Directory.Exists(Path.Combine(_root, ".laden")));
+        _metadata.Verify(m => m.GetAlbumAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
     }
 }

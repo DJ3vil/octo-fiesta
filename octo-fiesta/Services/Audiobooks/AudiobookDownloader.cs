@@ -19,6 +19,10 @@ public class AudiobookDownloader : BackgroundService
         ".mp3", ".flac", ".m4a", ".ogg", ".opus", ".wav", ".aac"
     };
 
+    // Stored errors must not carry URLs (query strings, tokens)
+    private static readonly System.Text.RegularExpressions.Regex UrlPattern = new(
+        @"\b\w+://\S+", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
     private readonly AudiobookWishlistStore _store;
     private readonly IDownloadService _downloadService;
     private readonly IMusicMetadataService _metadataService;
@@ -95,6 +99,13 @@ public class AudiobookDownloader : BackgroundService
         }
 
         _store.MarkDownloading(wish.AlbumId);
+        if (wish.AlbumId.Length == 0 || !wish.AlbumId.All(char.IsAsciiDigit))
+        {
+            // The id becomes a folder name: never let anything but digits near the file system
+            _store.MarkFailed(wish.AlbumId, "invalid album id");
+            return true;
+        }
+
         var workFolder = Path.Combine(_settings.DownloadPath!, WorkFolderName, wish.AlbumId);
 
         try
@@ -110,6 +121,12 @@ public class AudiobookDownloader : BackgroundService
             if (HasAudioFiles(target))
             {
                 _store.MarkDone(wish.AlbumId);
+                return true;
+            }
+
+            if (album.Songs.Count == 0)
+            {
+                _store.MarkFailed(wish.AlbumId, "album has no chapters");
                 return true;
             }
 
@@ -154,31 +171,82 @@ public class AudiobookDownloader : BackgroundService
         && Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
             .Any(f => AudioExtensions.Contains(Path.GetExtension(f)));
 
-    private static void MoveIntoPlace(string workFolder, string target)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+    /// <summary>Moves a folder. A seam so tests can simulate a move across file systems.</summary>
+    protected virtual void MoveDirectory(string source, string destination) => Directory.Move(source, destination);
 
-        if (!Directory.Exists(target))
+    /// <summary>Copies a file. A seam so tests can simulate a failing copy.</summary>
+    protected virtual void CopyFile(string source, string destination) => File.Copy(source, destination);
+
+    /// <summary>The target appears in one rename, never file by file.</summary>
+    private void MoveIntoPlace(string workFolder, string target)
+    {
+        var parent = Path.GetDirectoryName(target)!;
+        Directory.CreateDirectory(parent);
+
+        if (Directory.Exists(target))
         {
-            try
+            // No audio in it (checked before): keep its other entries (cover, metadata) by moving them
+            // into the work folder, a chapter of the same name wins
+            foreach (var entry in Directory.GetFileSystemEntries(target))
             {
-                Directory.Move(workFolder, target);
-                return;
+                var name = Path.GetFileName(entry);
+                var inWork = Path.Combine(workFolder, name);
+                if (File.Exists(inWork) || Directory.Exists(inWork))
+                {
+                    continue;
+                }
+
+                if (Directory.Exists(entry))
+                {
+                    Directory.Move(entry, inWork);
+                }
+                else
+                {
+                    File.Move(entry, inWork);
+                }
             }
-            catch (IOException)
-            {
-                // e.g. different file systems: fall through to copying
-                Directory.CreateDirectory(target);
-            }
+
+            Directory.Delete(target, recursive: true);
         }
 
-        // The target exists without audio files: fill it file by file
-        foreach (var file in Directory.GetFiles(workFolder))
+        try
         {
-            File.Move(file, Path.Combine(target, Path.GetFileName(file)), overwrite: true);
+            MoveDirectory(workFolder, target);
+            return;
+        }
+        catch (IOException)
+        {
+            // e.g. a different file system: copy next to the target, then rename in the same folder
+        }
+
+        var sibling = Path.Combine(parent, $".{Path.GetFileName(target)}.partial");
+        try
+        {
+            DeleteFolder(sibling);
+            CopyFolder(workFolder, sibling);
+            MoveDirectory(sibling, target);
+        }
+        catch
+        {
+            DeleteFolder(sibling);
+            throw;
         }
 
         DeleteFolder(workFolder);
+    }
+
+    private void CopyFolder(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var file in Directory.GetFiles(source))
+        {
+            CopyFile(file, Path.Combine(destination, Path.GetFileName(file)));
+        }
+
+        foreach (var dir in Directory.GetDirectories(source))
+        {
+            CopyFolder(dir, Path.Combine(destination, Path.GetFileName(dir)));
+        }
     }
 
     private static void DeleteFolder(string folder)
@@ -198,7 +266,8 @@ public class AudiobookDownloader : BackgroundService
 
     private static string ShortError(Exception ex)
     {
-        var text = $"{ex.GetType().Name}: {ex.Message}".ReplaceLineEndings(" ");
+        var message = UrlPattern.Replace(ex.Message, "<url>");
+        var text = $"{ex.GetType().Name}: {message}".ReplaceLineEndings(" ");
         return text.Length <= MaxErrorLength ? text : text[..MaxErrorLength];
     }
 }

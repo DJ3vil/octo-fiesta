@@ -114,6 +114,6 @@ public class Song
     /// </summary>
     public string? ReleaseType { get; set; }
 
-    /// <summary>Shallow copy, so one field can be changed without touching a shared instance.</summary>
+    /// <summary>Shallow copy, so one field can be changed without touching a shared instance. List fields (GenreIds, Artists, Contributors) are shared with the original.</summary>
     public Song ShallowCopy() => (Song)MemberwiseClone();
 }
