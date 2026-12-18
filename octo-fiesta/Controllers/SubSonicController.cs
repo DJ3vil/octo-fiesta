@@ -120,6 +120,12 @@ public partial class SubsonicController : ControllerBase
         var parameters = await ExtractAllParameters();
         var query = parameters.GetValueOrDefault("query", "");
         var format = parameters.GetValueOrDefault("f", "xml");
+        // Apps that list a search's provider playlists with their playlists get them from the next getPlaylists
+        var user = parameters.GetValueOrDefault("u");
+        var client = parameters.GetValueOrDefault("c");
+        using var pending = _searchSections?.KeepsPlaylists(user, client) == true
+            ? _searchSections.BeginSearch(user!, client!)
+            : null;
         
         var cleanQuery = query.Trim().Trim('"');
         
@@ -157,7 +163,7 @@ public partial class SubsonicController : ControllerBase
                 var barcodeSubsonicResult = await _proxyService.RelaySafeAsync("rest/search3", parameters);
                 var barcodeResult = new SearchResult();
                 barcodeResult.Albums.Add(barcodeAlbum);
-                return await MergeSearchResultsAsync(barcodeSubsonicResult, barcodeResult, new List<ExternalPlaylist>(), format, parameters);
+                return await MergeSearchResultsAsync(barcodeSubsonicResult, barcodeResult, new List<ExternalPlaylist>(), format, parameters, pending);
             }
         }
 
@@ -180,7 +186,7 @@ public partial class SubsonicController : ControllerBase
             if (linkedPlaylist != null)
             {
                 return await MergeSearchResultsAsync((null, null, false), new SearchResult(),
-                    new List<ExternalPlaylist> { linkedPlaylist }, format, parameters);
+                    new List<ExternalPlaylist> { linkedPlaylist }, format, parameters, pending);
             }
         }
 
@@ -206,7 +212,7 @@ public partial class SubsonicController : ControllerBase
         // unrelated entries in the album section. Keep only what answers the query.
         var playlistResult = PlaylistRelevanceFilter.Apply(cleanQuery, await playlistTask);
 
-        return await MergeSearchResultsAsync(subsonicResult, externalResult, playlistResult, format, parameters);
+        return await MergeSearchResultsAsync(subsonicResult, externalResult, playlistResult, format, parameters, pending);
     }
 
     /// <summary>
@@ -1555,8 +1561,16 @@ public partial class SubsonicController : ControllerBase
         SearchResult externalResult,
         List<ExternalPlaylist> playlistResult,
         string format,
-        Dictionary<string, string> parameters)
+        Dictionary<string, string> parameters,
+        SearchSectionsService.PendingSearch? pending = null)
     {
+        // Kept for getPlaylists, these playlists are left out of the albums
+        if (pending != null)
+        {
+            pending.Complete(playlistResult);
+            playlistResult = new List<ExternalPlaylist>();
+        }
+
         var (localSongs, localAlbums, localArtists) = subsonicResult.Success && subsonicResult.Body != null
             ? _modelMapper.ParseSearchResponse(subsonicResult.Body, subsonicResult.ContentType)
             : (new List<object>(), new List<object>(), new List<object>());

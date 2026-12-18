@@ -414,6 +414,57 @@ public class SubsonicResponseBuilder
     }
 
     /// <summary>
+    /// A provider playlist in JSON as getPlaylists lists it, laid out like a made-up playlist
+    /// without entries: read-only, its curator as the owner.
+    /// </summary>
+    public Dictionary<string, object> ConvertExternalPlaylistToJson(ExternalPlaylist playlist)
+    {
+        var created = FormatDate(playlist.CreatedDate ?? DateTime.UtcNow);
+        var result = new Dictionary<string, object>
+        {
+            ["id"] = playlist.Id,
+            ["name"] = playlist.Name,
+            ["comment"] = "",
+            ["owner"] = PlaylistCurator.OwnerName(playlist),
+            ["public"] = false,
+            ["songCount"] = playlist.TrackCount,
+            ["duration"] = playlist.Duration,
+            ["created"] = created,
+            ["changed"] = created,
+            ["readonly"] = true
+        };
+        if (!string.IsNullOrEmpty(playlist.CoverUrl))
+        {
+            result["coverArt"] = playlist.Id;
+        }
+
+        return result;
+    }
+
+    /// <summary>A provider playlist in XML as getPlaylists lists it.</summary>
+    public XElement ConvertExternalPlaylistToXml(ExternalPlaylist playlist, XNamespace ns)
+    {
+        var created = FormatDate(playlist.CreatedDate ?? DateTime.UtcNow);
+        var element = new XElement(ns + "playlist",
+            new XAttribute("id", playlist.Id),
+            new XAttribute("name", playlist.Name),
+            new XAttribute("comment", ""),
+            new XAttribute("owner", PlaylistCurator.OwnerName(playlist)),
+            new XAttribute("public", "false"),
+            new XAttribute("songCount", playlist.TrackCount),
+            new XAttribute("duration", playlist.Duration),
+            new XAttribute("created", created),
+            new XAttribute("changed", created),
+            new XAttribute("readonly", "true"));
+        if (!string.IsNullOrEmpty(playlist.CoverUrl))
+        {
+            element.Add(new XAttribute("coverArt", playlist.Id));
+        }
+
+        return element;
+    }
+
+    /// <summary>
     /// Writes an item the Subsonic server described in JSON the way it writes it in XML: values
     /// as attributes, objects as child elements, and arrays as one element per item (OpenSubsonic
     /// "artists", "genres", "isrc", ...).

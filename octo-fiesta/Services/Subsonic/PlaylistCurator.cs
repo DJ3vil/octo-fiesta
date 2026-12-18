@@ -9,12 +9,16 @@ namespace octo_fiesta.Services.Subsonic;
 public static class PlaylistCurator
 {
     private const string IdPrefix = "curator-";
+    private const string Note = "🎵";
 
     public static string ArtistName(ExternalPlaylist playlist)
     {
         var name = SourceLabel(playlist.Provider);
         return string.IsNullOrEmpty(playlist.CuratorName) ? name : $"{name} {playlist.CuratorName}";
     }
+
+    /// <summary>The curator as the owner of the playlist in a playlist list: "Deezer Alexandre", without the note.</summary>
+    public static string OwnerName(ExternalPlaylist playlist) => ArtistName(playlist)[Note.Length..].TrimStart();
 
     public static string ArtistId(ExternalPlaylist playlist) =>
         $"{IdPrefix}{playlist.Provider.ToLowerInvariant()}-{playlist.CuratorName?.ToLowerInvariant().Replace(" ", "-") ?? "unknown"}";

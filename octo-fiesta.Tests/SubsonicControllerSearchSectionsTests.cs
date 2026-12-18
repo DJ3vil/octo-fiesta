@@ -12,6 +12,7 @@ using octo_fiesta.Controllers;
 using octo_fiesta.Models.Domain;
 using octo_fiesta.Models.Search;
 using octo_fiesta.Models.Settings;
+using octo_fiesta.Models.Subsonic;
 using octo_fiesta.Services;
 using octo_fiesta.Services.Local;
 using octo_fiesta.Services.Subsonic;
@@ -33,7 +34,7 @@ public class SubsonicControllerSearchSectionsTests
         "<song id=\"s1\" title=\"Local Song\" artist=\"Local Artist\"/>" +
         "</searchResult3></subsonic-response>";
 
-    private static Mock<IMusicMetadataService> Metadata()
+    private static Mock<IMusicMetadataService> Metadata(Func<Task<List<ExternalPlaylist>>>? playlistSearch = null)
     {
         var metadata = new Mock<IMusicMetadataService>();
         metadata.Setup(x => x.SearchAllAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
@@ -53,21 +54,30 @@ public class SubsonicControllerSearchSectionsTests
                 }
             });
         metadata.Setup(x => x.SearchPlaylistsAsync(It.IsAny<string>(), It.IsAny<int>()))
-            .ReturnsAsync(new List<octo_fiesta.Models.Subsonic.ExternalPlaylist>());
+            .Returns(playlistSearch ?? (() => Task.FromResult(new List<ExternalPlaylist>())));
         return metadata;
     }
 
     private static SubsonicController CreateController(string query, SearchSectionsSettings sections, bool xml)
+        => CreateController(query, new SearchSectionsService(Options.Create(sections), TimeProvider.System), xml, Metadata());
+
+    /// <summary>A controller for one request; controllers of one test share the service, as requests do.</summary>
+    private static SubsonicController CreateController(string query, SearchSectionsService sections, bool xml,
+        Mock<IMusicMetadataService> metadata, string path = "/rest/search3.view")
     {
         var settings = Options.Create(new SubsonicSettings { Url = "http://localhost:4533" });
         var handler = new Mock<HttpMessageHandler>();
         handler.Protected()
             .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
-            .ReturnsAsync((HttpRequestMessage req, CancellationToken _) => new HttpResponseMessage(HttpStatusCode.OK)
+            .ReturnsAsync((HttpRequestMessage req, CancellationToken _) =>
             {
-                Content = xml
-                    ? new StringContent(LibraryXml, System.Text.Encoding.UTF8, "application/xml")
-                    : new StringContent(LibraryJson, System.Text.Encoding.UTF8, "application/json")
+                var playlists = req.RequestUri!.AbsolutePath.Contains("getPlaylists");
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = xml
+                        ? new StringContent(playlists ? PlaylistsXml : LibraryXml, System.Text.Encoding.UTF8, "application/xml")
+                        : new StringContent(playlists ? PlaylistsJson : LibraryJson, System.Text.Encoding.UTF8, "application/json")
+                };
             });
         var factory = new Mock<IHttpClientFactory>();
         factory.Setup(x => x.CreateClient(It.IsAny<string>())).Returns(() => new HttpClient(handler.Object));
@@ -75,7 +85,7 @@ public class SubsonicControllerSearchSectionsTests
         var responseBuilder = new SubsonicResponseBuilder();
         var controller = new SubsonicController(
             settings,
-            Metadata().Object,
+            metadata.Object,
             new Mock<ILocalLibraryService>().Object,
             new Mock<IDownloadService>().Object,
             new SubsonicRequestParser(),
@@ -84,10 +94,12 @@ public class SubsonicControllerSearchSectionsTests
             new SubsonicProxyService(factory.Object, settings, new HttpContextAccessor { HttpContext = new DefaultHttpContext() }),
             new Mock<IHostApplicationLifetime>().Object,
             new Mock<ILogger<SubsonicController>>().Object,
-            searchSections: new SearchSectionsService(Options.Create(sections), TimeProvider.System));
+            searchSections: sections);
 
         var httpContext = new DefaultHttpContext();
         httpContext.Request.QueryString = new QueryString(query);
+        httpContext.Request.Path = path;
+        httpContext.Request.Method = "GET";
         controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
         return controller;
     }
@@ -157,5 +169,236 @@ public class SubsonicControllerSearchSectionsTests
         var off = On();
         off.InlineExternal = false;
         await AssertDeezerStaysExternal(CreateController(JsonQuery("Narjo"), off, xml: false));
+    }
+
+    // ---- A search's provider playlists, listed with the user's playlists ----
+
+    private const string PlaylistsJson =
+        "{\"subsonic-response\":{\"status\":\"ok\",\"version\":\"1.16.1\",\"playlists\":{\"playlist\":[" +
+        "{\"id\":\"pl-1\",\"name\":\"Mine\",\"owner\":\"dj3vil\",\"songCount\":3}]}}}";
+
+    private const string PlaylistsXml =
+        "<subsonic-response xmlns=\"http://subsonic.org/restapi\" status=\"ok\" version=\"1.16.1\"><playlists>" +
+        "<playlist id=\"pl-1\" name=\"Mine\" owner=\"dj3vil\" songCount=\"3\"/></playlists></subsonic-response>";
+
+    private const string OwnPlaylists = "?u=dj3vil&p=secret&c=Narjo&f=json";
+
+    private sealed class TestTime(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private readonly TestTime _time = new(new DateTimeOffset(2026, 12, 18, 20, 0, 0, TimeSpan.Zero));
+
+    private static ExternalPlaylist Witcher(string id = "77", string name = "Witcher 2") => new()
+    {
+        Id = $"ext-deezer-playlist-{id}", Name = name, CuratorName = "Herik", Provider = "deezer",
+        ExternalId = id, TrackCount = 112, Duration = 6000, CoverUrl = "https://cdn.example/witcher.jpg"
+    };
+
+    private SearchSectionsService Playlists(string users = "dj3vil", int seconds = 10) =>
+        new(Options.Create(new SearchSectionsSettings { Users = users, Clients = "Narjo", PlaylistSeconds = seconds }), _time);
+
+    private static Mock<IMusicMetadataService> FindsWitcher() =>
+        Metadata(() => Task.FromResult(new List<ExternalPlaylist> { Witcher() }));
+
+    private static Task<IActionResult> Search(SearchSectionsService service, Mock<IMusicMetadataService> metadata) =>
+        CreateController("?query=witcher&f=json&u=dj3vil&p=secret&c=Narjo", service, xml: false, metadata).Search3();
+
+    private static Task<IActionResult> GetPlaylists(SearchSectionsService service, string query, bool xml = false) =>
+        CreateController(query, service, xml, Metadata(), "/rest/getPlaylists.view").GetPlaylists();
+
+    private static async Task<string?[]> AlbumIds(Task<IActionResult> search)
+    {
+        var doc = JsonDocument.Parse(JsonSerializer.Serialize(Assert.IsType<JsonResult>(await search).Value));
+        return doc.RootElement.GetProperty("subsonic-response").GetProperty("searchResult3").GetProperty("album")
+            .EnumerateArray().Select(a => a.GetProperty("id").GetString()).ToArray();
+    }
+
+    private static JsonElement[] JsonPlaylists(IActionResult result) =>
+        JsonDocument.Parse(Assert.IsType<ContentResult>(result).Content!).RootElement
+            .GetProperty("subsonic-response").GetProperty("playlists").GetProperty("playlist")
+            .EnumerateArray().Select(p => p.Clone()).ToArray();
+
+    /// <summary>The Subsonic server's answer, passed on byte for byte.</summary>
+    private static void AssertUnchanged(IActionResult result) =>
+        Assert.Equal(PlaylistsJson, System.Text.Encoding.UTF8.GetString(Assert.IsType<FileContentResult>(result).FileContents));
+
+    [Fact]
+    public async Task Search_PlaylistsOn_LeavesPlaylistsOutOfAlbums()
+    {
+        Assert.Equal(new[] { "al1", "ext-deezer-album-2" }, await AlbumIds(Search(Playlists(), FindsWitcher())));
+    }
+
+    [Fact]
+    public async Task Search_PlaylistsOff_KeepsPlaylistsInAlbums()
+    {
+        Assert.Contains("ext-deezer-playlist-77", await AlbumIds(Search(Playlists(seconds: 0), FindsWitcher())));
+    }
+
+    [Fact]
+    public async Task GetPlaylists_RightAfterSearch_ListsDeezerPlaylistsLast_Json()
+    {
+        var service = Playlists();
+        await Search(service, FindsWitcher());
+
+        var playlists = JsonPlaylists(await GetPlaylists(service, OwnPlaylists));
+
+        Assert.Equal(new[] { "pl-1", "ext-deezer-playlist-77" }, playlists.Select(p => p.GetProperty("id").GetString()));
+        var witcher = playlists[1];
+        Assert.Equal("Witcher 2", witcher.GetProperty("name").GetString());
+        Assert.Equal("", witcher.GetProperty("comment").GetString());
+        Assert.Equal("Deezer Herik", witcher.GetProperty("owner").GetString());
+        Assert.False(witcher.GetProperty("public").GetBoolean());
+        Assert.True(witcher.GetProperty("readonly").GetBoolean());
+        Assert.Equal(112, witcher.GetProperty("songCount").GetInt32());
+        Assert.Equal(6000, witcher.GetProperty("duration").GetInt32());
+        Assert.Equal(witcher.GetProperty("created").GetString(), witcher.GetProperty("changed").GetString());
+        Assert.Equal("ext-deezer-playlist-77", witcher.GetProperty("coverArt").GetString());
+        Assert.False(witcher.TryGetProperty("entry", out _));
+    }
+
+    [Fact]
+    public async Task GetPlaylists_RightAfterSearch_ListsDeezerPlaylistsLast_Xml()
+    {
+        var service = Playlists();
+        await Search(service, FindsWitcher());
+
+        // User and app are matched regardless of case
+        var result = await GetPlaylists(service, "?u=DJ3VIL&p=secret&c=narjo", xml: true);
+
+        var doc = XDocument.Parse(Assert.IsType<ContentResult>(result).Content!);
+        var playlists = doc.Root!.Elements().Single(e => e.Name.LocalName == "playlists").Elements().ToList();
+        Assert.Equal(new[] { "pl-1", "ext-deezer-playlist-77" }, playlists.Select(p => p.Attribute("id")!.Value));
+        var witcher = playlists[1];
+        Assert.Equal(doc.Root.Name.Namespace, witcher.Name.Namespace);
+        Assert.Equal("Deezer Herik", witcher.Attribute("owner")!.Value);
+        Assert.Equal("true", witcher.Attribute("readonly")!.Value);
+        Assert.Equal("112", witcher.Attribute("songCount")!.Value);
+        Assert.Equal("ext-deezer-playlist-77", witcher.Attribute("coverArt")!.Value);
+    }
+
+    [Fact]
+    public async Task GetPlaylists_Twice_SecondHasNoDeezerPlaylists()
+    {
+        var service = Playlists();
+        await Search(service, FindsWitcher());
+        Assert.Equal(2, JsonPlaylists(await GetPlaylists(service, OwnPlaylists)).Length);
+
+        AssertUnchanged(await GetPlaylists(service, OwnPlaylists));
+    }
+
+    [Fact]
+    public async Task GetPlaylists_AfterTheWindow_HasNone()
+    {
+        var service = Playlists();
+        await Search(service, FindsWitcher());
+        _time.Now += TimeSpan.FromSeconds(11);
+
+        AssertUnchanged(await GetPlaylists(service, OwnPlaylists));
+    }
+
+    [Fact]
+    public async Task GetPlaylists_OtherUser_SeesNone()
+    {
+        // Both users have the feature: each sees only the playlists of their own search
+        var service = Playlists(users: "dj3vil,tggl");
+        await Search(service, FindsWitcher());
+
+        AssertUnchanged(await GetPlaylists(service, "?u=tggl&p=secret&c=Narjo&f=json"));
+        Assert.Equal(2, JsonPlaylists(await GetPlaylists(service, OwnPlaylists)).Length);
+    }
+
+    [Fact]
+    public async Task GetPlaylists_ForAnotherUsersList_AddsNothing()
+    {
+        var service = Playlists();
+        await Search(service, FindsWitcher());
+
+        AssertUnchanged(await GetPlaylists(service, "?u=dj3vil&username=tggl&p=secret&c=Narjo&f=json"));
+        Assert.Equal(2, JsonPlaylists(await GetPlaylists(service, OwnPlaylists)).Length);
+    }
+
+    [Fact]
+    public async Task GetPlaylists_WaitsForARunningSearch()
+    {
+        var service = Playlists();
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var found = new TaskCompletionSource<List<ExternalPlaylist>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var search = Search(service, Metadata(() => { asked.TrySetResult(); return found.Task; }));
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var getPlaylists = GetPlaylists(service, OwnPlaylists);
+        Assert.False(getPlaylists.IsCompleted);
+        found.SetResult(new List<ExternalPlaylist> { Witcher() });
+        await search;
+
+        Assert.Equal("ext-deezer-playlist-77", JsonPlaylists(await getPlaylists)[1].GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task GetPlaylists_SearchHangs_AnswersAfterTheWait()
+    {
+        var service = Playlists();
+        service.MaxWait = TimeSpan.FromMilliseconds(200);
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var found = new TaskCompletionSource<List<ExternalPlaylist>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var search = Search(service, Metadata(() => { asked.TrySetResult(); return found.Task; }));
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        AssertUnchanged(await GetPlaylists(service, OwnPlaylists));
+
+        found.SetResult(new List<ExternalPlaylist>());
+        await search;
+    }
+
+    [Fact]
+    public async Task TakePlaylists_TwoSearches_ListsEachPlaylistOnce()
+    {
+        var service = Playlists();
+        using var first = service.BeginSearch("dj3vil", "Narjo");
+        var take = service.TakePlaylistsAsync("dj3vil", "Narjo", CancellationToken.None);
+        // The app's second search3 for the same term starts while getPlaylists waits
+        using var second = service.BeginSearch("dj3vil", "Narjo");
+
+        first.Complete(new[] { Witcher() });
+        Assert.False(take.IsCompleted);
+        second.Complete(new[] { Witcher(), Witcher("78", "Witcher 3") });
+
+        var playlists = await take.WaitAsync(TimeSpan.FromSeconds(4));
+        Assert.Equal(new[] { "ext-deezer-playlist-77", "ext-deezer-playlist-78" }, playlists.Select(p => p.Id));
+    }
+
+    [Fact]
+    public async Task TakePlaylists_SearchEndsWithoutAnswer_StopsWaiting()
+    {
+        var service = Playlists();
+        var search = service.BeginSearch("dj3vil", "Narjo");
+        var take = service.TakePlaylistsAsync("dj3vil", "Narjo", CancellationToken.None);
+        Assert.False(take.IsCompleted);
+
+        search.Dispose();
+
+        Assert.Empty(await take.WaitAsync(TimeSpan.FromSeconds(4)));
+    }
+
+    [Fact]
+    public async Task TakePlaylists_Cancelled_StopsWaitingAndForgets()
+    {
+        var service = Playlists();
+        using (var done = service.BeginSearch("dj3vil", "Narjo"))
+        {
+            done.Complete(new[] { Witcher() });
+        }
+        using var running = service.BeginSearch("dj3vil", "Narjo");
+        using var cancel = new CancellationTokenSource();
+        var take = service.TakePlaylistsAsync("dj3vil", "Narjo", cancel.Token);
+
+        cancel.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => take.WaitAsync(TimeSpan.FromSeconds(4)));
+        running.Dispose();
+        Assert.Empty(await service.TakePlaylistsAsync("dj3vil", "Narjo", CancellationToken.None));
     }
 }

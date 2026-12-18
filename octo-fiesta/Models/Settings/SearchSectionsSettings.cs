@@ -19,7 +19,11 @@ public class SearchSectionsSettings
     /// <summary>When true, provider hits in search3 are marked as library items so the app lists them in its normal sections.</summary>
     public bool InlineExternal { get; set; }
 
-    /// <summary>Reserved for the playlist search; 0 (the default) changes nothing.</summary>
+    /// <summary>
+    /// When above 0, the provider playlists a search3 finds are left out of its albums and listed
+    /// once by the next getPlaylists of the same user and app within this many seconds.
+    /// 0 (the default) changes nothing.
+    /// </summary>
     public int PlaylistSeconds { get; set; }
 
     /// <summary>True when both the user and the app are listed.</summary>

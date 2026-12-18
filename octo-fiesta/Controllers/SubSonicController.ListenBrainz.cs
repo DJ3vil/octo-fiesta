@@ -16,8 +16,10 @@ public partial class SubsonicController
 {
     /// <summary>
     /// The Subsonic server's playlists, with the audiobook wishlist and the ListenBrainz playlists
-    /// of the user asking in front. They are never listed for another user (the "username"
-    /// parameter), since whether the user asking may see them is the Subsonic server's to decide.
+    /// of the user asking in front and, for apps that list them (SearchSections), the provider
+    /// playlists of the user's last search at the end. They are never listed for another user (the
+    /// "username" parameter), since whether the user asking may see them is the Subsonic server's
+    /// to decide.
     /// </summary>
     [HttpGet, HttpPost]
     [Route("rest/getPlaylists")]
@@ -33,7 +35,11 @@ public partial class SubsonicController
         }
 
         var playlists = WithWishlist(owner, _listenBrainz?.GetPlaylists(owner) ?? Array.Empty<VirtualPlaylist>());
-        if (playlists.Count == 0)
+        var client = parameters.GetValueOrDefault("c");
+        var searched = owner != null && _searchSections?.KeepsPlaylists(owner, client) == true
+            ? await _searchSections.TakePlaylistsAsync(owner, client!, HttpContext.RequestAborted)
+            : Array.Empty<ExternalPlaylist>();
+        if (playlists.Count == 0 && searched.Count == 0)
         {
             return await GenericEndpoint(Request.Path.Value!.TrimStart('/'));
         }
@@ -47,8 +53,8 @@ public partial class SubsonicController
 
         var isJson = format == "json" || result.ContentType?.Contains("json") == true;
         var merged = isJson
-            ? AddPlaylistsJson(result.Body, playlists)
-            : AddPlaylistsXml(result.Body, playlists);
+            ? AddPlaylistsJson(result.Body, playlists, searched)
+            : AddPlaylistsXml(result.Body, playlists, searched);
 
         return merged ?? File(result.Body, result.ContentType ?? $"application/{format}");
     }
@@ -76,7 +82,8 @@ public partial class SubsonicController
         return await GenericEndpoint(Request.Path.Value!.TrimStart('/'));
     }
 
-    private IActionResult? AddPlaylistsJson(byte[] body, IReadOnlyList<VirtualPlaylist> playlists)
+    /// <summary>The server's playlists with the made-up ones in front and the provider's at the end.</summary>
+    private IActionResult? AddPlaylistsJson(byte[] body, IReadOnlyList<VirtualPlaylist> playlists, IReadOnlyList<ExternalPlaylist> searched)
     {
         JsonNode? root;
         try
@@ -100,11 +107,12 @@ public partial class SubsonicController
             : new List<JsonNode?>();
 
         var added = playlists.Select(p => (JsonNode?)JsonSerializer.SerializeToNode(_responseBuilder.ConvertVirtualPlaylistToJson(p, withEntries: false)));
-        list["playlist"] = new JsonArray(added.Concat(existing).ToArray());
+        var found = searched.Select(p => (JsonNode?)JsonSerializer.SerializeToNode(_responseBuilder.ConvertExternalPlaylistToJson(p)));
+        list["playlist"] = new JsonArray(added.Concat(existing).Concat(found).ToArray());
         return Content(root.ToJsonString(), "application/json; charset=utf-8");
     }
 
-    private IActionResult? AddPlaylistsXml(byte[] body, IReadOnlyList<VirtualPlaylist> playlists)
+    private IActionResult? AddPlaylistsXml(byte[] body, IReadOnlyList<VirtualPlaylist> playlists, IReadOnlyList<ExternalPlaylist> searched)
     {
         XElement? root;
         try
@@ -130,6 +138,7 @@ public partial class SubsonicController
         }
 
         list.AddFirst(playlists.Select(p => _responseBuilder.ConvertVirtualPlaylistToXml(p, ns, withEntries: false)));
+        list.Add(searched.Select(p => _responseBuilder.ConvertExternalPlaylistToXml(p, ns)));
         return new ContentResult { Content = root.Document!.ToString(), ContentType = "application/xml; charset=utf-8" };
     }
 

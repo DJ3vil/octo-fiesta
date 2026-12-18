@@ -24,6 +24,26 @@ public class PlaylistCuratorTests
     }
 
     [Fact]
+    public void OwnerName_DropsTheNoteSign()
+    {
+        Assert.Equal("Deezer Herik", PlaylistCurator.OwnerName(new ExternalPlaylist { Provider = "deezer", CuratorName = "Herik" }));
+        Assert.Equal("Deezer", PlaylistCurator.OwnerName(new ExternalPlaylist { Provider = "deezer" }));
+    }
+
+    [Fact]
+    public void ProviderPlaylistInThePlaylists_HasCoverArtOnlyWithACover()
+    {
+        var builder = new SubsonicResponseBuilder();
+        var withCover = new ExternalPlaylist { Id = "ext-deezer-playlist-77", Name = "Witcher 2", Provider = "deezer", CoverUrl = "https://cdn.example/witcher.jpg" };
+        var withoutCover = new ExternalPlaylist { Id = "ext-deezer-playlist-78", Name = "Witcher 3", Provider = "deezer" };
+
+        Assert.Equal("ext-deezer-playlist-77", builder.ConvertExternalPlaylistToJson(withCover)["coverArt"]);
+        Assert.False(builder.ConvertExternalPlaylistToJson(withoutCover).ContainsKey("coverArt"));
+        Assert.Equal("ext-deezer-playlist-77", builder.ConvertExternalPlaylistToXml(withCover, XNamespace.None).Attribute("coverArt")?.Value);
+        Assert.Null(builder.ConvertExternalPlaylistToXml(withoutCover, XNamespace.None).Attribute("coverArt"));
+    }
+
+    [Fact]
     public async Task OpeningTheCurator_ShowsItsNameInsteadOfAnError()
     {
         var controller = SubsonicControllerItemInfoTests.CreateController(SubsonicControllerItemInfoTests.LibraryMock(false, "artist"),
