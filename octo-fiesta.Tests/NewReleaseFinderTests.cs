@@ -150,6 +150,30 @@ public class NewReleaseFinderTests
     }
 
     [Fact]
+    public async Task Find_NoFoundArtistHasAnyAlbum_IsNull()
+    {
+        // Deezer finds the artists but answers every album list empty (quota, partial outage)
+        ArtistOnDeezer("A", "1");
+        ArtistOnDeezer("B", "2");
+        ArtistOnDeezer("C", "3");
+
+        Assert.Null(await Find("A", "B", "C"));
+    }
+
+    [Fact]
+    public async Task Find_OnlyOldAlbums_IsEmptyNotNull()
+    {
+        ArtistOnDeezer("A", "1", Rel("old", "Old Album", "album", "2025-01-01"));
+        ArtistOnDeezer("B", "2");
+        ArtistOnDeezer("C", "3");
+
+        var result = await Find("A", "B", "C");
+
+        Assert.NotNull(result);
+        Assert.Empty(result);
+    }
+
+    [Fact]
     public async Task Find_OneArtistThrows_OthersStillCount()
     {
         _metadata.Setup(m => m.SearchArtistsAsync("Broken", 5)).ThrowsAsync(new HttpRequestException("secret"));

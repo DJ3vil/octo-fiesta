@@ -7,7 +7,8 @@ public interface INewReleaseFinder
 {
     /// <summary>
     /// Recent Deezer releases of the given artists, newest first. Null when Deezer looks disturbed
-    /// (no artist found at all), so callers keep what they had.
+    /// (no artist found at all, or several found and not one album of any of them), so callers
+    /// keep what they had.
     /// </summary>
     Task<List<Album>?> FindAsync(
         IReadOnlyList<string> artists,
@@ -38,6 +39,7 @@ public class NewReleaseFinder(IMusicMetadataService metadata, ILogger<NewRelease
         var oldest = today.AddDays(-maxAgeDays);
         var candidates = new List<Album>();
         var found = 0;
+        var withAlbums = 0;
 
         foreach (var name in artists)
         {
@@ -49,6 +51,7 @@ public class NewReleaseFinder(IMusicMetadataService metadata, ILogger<NewRelease
                 found++;
 
                 var albums = await metadata.GetArtistAlbumsAsync(Provider, artist.ExternalId!);
+                if (albums.Count > 0) withAlbums++;
                 var recent = new List<Album>();
                 foreach (var album in albums)
                 {
@@ -77,7 +80,9 @@ public class NewReleaseFinder(IMusicMetadataService metadata, ILogger<NewRelease
             }
         }
 
-        if (artists.Count >= MinArtistsForOutage && found == 0)
+        // Found artists without a single album, before any filtering, mean the album lists failed
+        if ((artists.Count >= MinArtistsForOutage && found == 0)
+            || (found >= MinArtistsForOutage && withAlbums == 0))
         {
             return null;
         }
