@@ -273,6 +273,27 @@ public class BaseDownloadServiceAudiobookTests : IDisposable
         _localLibrary.Verify(l => l.RegisterDownloadedSongAsync(It.IsAny<Song>(), path, It.IsAny<string?>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData("deezer", 1)]
+    [InlineData(Provider, 0)]
+    public async Task DownloadSongAsync_SongWithoutGenres_IsMusic_AndOnlyDeezerWarns(string provider, int warnings)
+    {
+        _metadata
+            .Setup(x => x.GetSongAsync(provider, "111"))
+            .ReturnsAsync(() => new Song
+            {
+                ExternalProvider = provider, ExternalId = "111", Title = $"Track 111 {_artist}", Artist = _artist,
+                AlbumArtist = _artist, Album = "Album", Track = 1
+            });
+        var logger = new ListLogger();
+        var service = CreateService(logger: logger, provider: provider);
+
+        var path = await service.DownloadSongAsync(provider, "111").WaitAsync(Timeout);
+
+        Assert.StartsWith(_libraryPath, path);
+        Assert.Equal(warnings, logger.Messages.Count(m => m.Contains("has no genres")));
+    }
+
     [Fact]
     public async Task DownloadSongAsync_AudiobookTrack_GoesToLibrary_WhenFeatureOff()
     {
@@ -397,7 +418,8 @@ public class BaseDownloadServiceAudiobookTests : IDisposable
         DownloadMode downloadMode = DownloadMode.Track,
         bool streamWhileDownloading = false,
         IServiceProvider? serviceProvider = null,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        string provider = Provider)
     {
         var service = new FakeDownloadService(
             new Mock<IHttpClientFactory>().Object,
@@ -411,7 +433,10 @@ public class BaseDownloadServiceAudiobookTests : IDisposable
                 StreamWhileDownloading = streamWhileDownloading
             },
             serviceProvider ?? new Mock<IServiceProvider>().Object,
-            logger ?? NullLogger.Instance);
+            logger ?? NullLogger.Instance)
+        {
+            Name = provider
+        };
         _services.Add(service);
         return service;
     }
@@ -457,7 +482,10 @@ public class BaseDownloadServiceAudiobookTests : IDisposable
         /// <summary>When set, the provider delivers this file (extension, bytes) instead of the FLAC header.</summary>
         public (string Extension, byte[] Bytes)? Payload { get; set; }
 
-        protected override string ProviderName => Provider;
+        /// <summary>The provider it stands in for.</summary>
+        public string Name { get; init; } = Provider;
+
+        protected override string ProviderName => Name;
 
         public FakeDownloadService(
             IHttpClientFactory httpClientFactory,

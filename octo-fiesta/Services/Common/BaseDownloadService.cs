@@ -677,11 +677,13 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
         try
         {
             var downloadResult = await DownloadTrackAsync(song.ExternalId, song, cancellationToken);
-
-            workPath = Path.Combine(folder, $".{Guid.NewGuid():N}{Path.GetExtension(downloadResult.Extension)}");
-            await using (var outputFile = IOFile.Create(workPath))
+            await using (downloadResult.DownloadStream)
             {
-                await CopyWithProgressAsync(downloadResult.DownloadStream, outputFile, song.Title, cancellationToken);
+                workPath = Path.Combine(folder, $".{Guid.NewGuid():N}{Path.GetExtension(downloadResult.Extension)}");
+                await using (var outputFile = IOFile.Create(workPath))
+                {
+                    await CopyWithProgressAsync(downloadResult.DownloadStream, outputFile, song.Title, cancellationToken);
+                }
             }
 
             workPath = CorrectExtensionIfNeeded(workPath);
@@ -774,6 +776,12 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
 
         if (!_audiobooks.IsAudiobook(metadata.GenreIds))
         {
+            // Deezer songs carry their album's genres; without any the check cannot tell, and fails open
+            if (metadata.GenreIds is not { Count: > 0 } && string.Equals(ProviderName, "deezer", StringComparison.Ordinal))
+            {
+                Logger.LogWarning("Song {ExternalId} has no genres, treating it as music", externalId);
+            }
+
             return requested with { Metadata = metadata };
         }
 

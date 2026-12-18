@@ -182,12 +182,50 @@ public class AudiobookWishlistTests : IDisposable
         var playlist = doc.Root!.Elements().Single(e => e.Name.LocalName == "playlist");
         Assert.Equal("false", playlist.Attribute("readonly")!.Value);
         var titles = playlist.Elements().Where(e => e.Name.LocalName == "entry").Select(e => e.Attribute("title")!.Value).ToList();
+        // Newest first
         Assert.Equal(3, titles.Count);
-        Assert.Equal("Folge 1 – lädt", titles[0]);
+        Assert.Equal("Folge 3 – Fehler", titles[0]);
         var failed = "Folge 2 – Fehler: ";
         Assert.StartsWith(failed + "IOException: xxx", titles[1]);
         Assert.Equal(failed.Length + 80, titles[1].Length);
-        Assert.Equal("Folge 3 – Fehler", titles[2]);
+        Assert.Equal("Folge 1 – lädt", titles[2]);
+    }
+
+    [Fact]
+    public async Task GetPlaylist_WaitingAfterAFailedAttempt_ShowsTheError()
+    {
+        _store.Add(Wish("tggl", "1"));
+        _store.Add(Wish("tggl", "2"));
+        _store.MarkFailed("1", "HttpRequestException: provider down");
+        _store.MarkFailed("2", "IOException: " + new string('x', 150));
+
+        var playlist = Json(await Controller($"?u=tggl&id={TgglWishlist}&f=json").GetPlaylist()).GetProperty("playlist");
+
+        var titles = playlist.GetProperty("entry").EnumerateArray().Select(e => e.GetProperty("title").GetString()!).ToList();
+        Assert.Equal("Folge 1 – wartet (Fehler: HttpRequestException: provider down)", titles[1]);
+        var waiting = "Folge 2 – wartet (Fehler: ";
+        Assert.StartsWith(waiting + "IOException: xxx", titles[0]);
+        Assert.Equal(waiting.Length + 80 + 1, titles[0].Length);
+        Assert.EndsWith("…)", titles[0]);
+    }
+
+    [Fact]
+    public async Task GetPlaylist_NewestFirst_SoAFinishedOlderWishKeepsTheIndexesOfNewerOnes()
+    {
+        _store.Add(Wish("tggl", "1"));
+        _store.Add(Wish("tggl", "2"));
+        _store.Add(Wish("tggl", "3"));
+
+        var before = Json(await Controller($"?u=tggl&id={TgglWishlist}&f=json").GetPlaylist()).GetProperty("playlist");
+        Assert.Equal(new[] { "Folge 3", "Folge 2", "Folge 1" },
+            before.GetProperty("entry").EnumerateArray().Select(e => e.GetProperty("album").GetString()));
+
+        // The oldest wish is downloaded while the client still shows the list above
+        _store.MarkDone("1");
+        var result = await Controller($"?u=tggl&playlistId={TgglWishlist}&songIndexToRemove=1&f=json").UpdatePlaylist();
+
+        Assert.Equal("ok", Json(result).GetProperty("status").GetString());
+        Assert.Equal("3", Assert.Single(_store.For("tggl")).AlbumId);
     }
 
     [Fact]
@@ -235,8 +273,10 @@ public class AudiobookWishlistTests : IDisposable
         Assert.Equal(WishState.Waiting, wish.State);
         Assert.Equal(_time.Now.UtcDateTime, wish.NextAttemptUtc);
 
-        await Controller($"?u=tggl&playlistId={TgglWishlist}&songIdToAdd=ext-deezer-song-12&f=json").UpdatePlaylist();
+        var again = await Controller($"?u=tggl&playlistId={TgglWishlist}&songIdToAdd=ext-deezer-song-12&f=json").UpdatePlaylist();
 
+        // Already wished is no failure
+        Assert.Equal("ok", Json(again).GetProperty("status").GetString());
         Assert.Single(_store.For("tggl"));
         _metadata.Verify(m => m.GetAlbumAsync("deezer", AlbumId), Times.Once);
         Assert.Empty(_navidrome.Requests);
@@ -270,6 +310,108 @@ public class AudiobookWishlistTests : IDisposable
         Assert.Single(_store.For("tggl"));
     }
 
+    [Theory]
+    [InlineData("song not found")]
+    [InlineData("song lookup fails")]
+    [InlineData("song without album")]
+    [InlineData("album not found")]
+    public async Task UpdatePlaylist_SongThatCannotBeWished_AnswersAnError_AndWishesNothing(string failure)
+    {
+        switch (failure)
+        {
+            case "song not found":
+                _metadata.Setup(m => m.GetSongAsync("deezer", "11")).ReturnsAsync((Song?)null);
+                break;
+            case "song lookup fails":
+                _metadata.Setup(m => m.GetSongAsync("deezer", "11")).ThrowsAsync(new HttpRequestException("provider down"));
+                break;
+            case "song without album":
+                _metadata.Setup(m => m.GetSongAsync("deezer", "11")).ReturnsAsync(() =>
+                {
+                    var song = Chapter("11", 1);
+                    song.AlbumId = null;
+                    return song;
+                });
+                break;
+            default:
+                _metadata.Setup(m => m.GetAlbumAsync("deezer", AlbumId)).ReturnsAsync((Album?)null);
+                break;
+        }
+
+        var result = await Controller($"?u=tggl&playlistId={TgglWishlist}&songIdToAdd=ext-deezer-song-11&f=json").UpdatePlaylist();
+
+        var error = Json(result).GetProperty("error");
+        Assert.Equal(0, error.GetProperty("code").GetInt32());
+        Assert.Equal("Some songs could not be wished, try again later", error.GetProperty("message").GetString());
+        Assert.Empty(_store.For("tggl"));
+    }
+
+    [Fact]
+    public async Task UpdatePlaylist_OneSongFails_AnswersAnError_AndTheOtherIsWished()
+    {
+        _metadata.Setup(m => m.GetSongAsync("deezer", "77")).ReturnsAsync((Song?)null);
+
+        var result = await Controller(
+            $"?u=tggl&playlistId={TgglWishlist}&songIdToAdd=ext-deezer-song-77&songIdToAdd=ext-deezer-song-11&f=json").UpdatePlaylist();
+
+        Assert.Equal(0, Json(result).GetProperty("error").GetProperty("code").GetInt32());
+        Assert.Equal(AlbumId, Assert.Single(_store.For("tggl")).AlbumId);
+    }
+
+    [Fact]
+    public async Task UpdatePlaylist_EpisodeAlreadyInTheFolder_IsOk_AndNotWished()
+    {
+        var folder = Path.Combine(_root, "Paw Patrol", "Paw Patrol", "133 - Rüsselchens Rettung");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "01 - Kapitel 1.mp3"), "x");
+
+        var result = await Controller($"?u=tggl&playlistId={TgglWishlist}&songIdToAdd=ext-deezer-song-11&f=json").UpdatePlaylist();
+
+        Assert.Equal("ok", Json(result).GetProperty("status").GetString());
+        Assert.Empty(_store.For("tggl"));
+    }
+
+    [Fact]
+    public async Task UpdatePlaylist_WishingAFailedEpisodeAgain_StartsItOverForEveryone()
+    {
+        foreach (var owner in new[] { "tggl", "anna" })
+        {
+            var wish = Wish(owner, "1");
+            wish.AlbumId = AlbumId;
+            _store.Add(wish);
+        }
+        for (var i = 0; i < 3; i++)
+        {
+            _store.MarkFailed(AlbumId, "IOException: disk full");
+        }
+        _time.Now = _time.Now.AddDays(2);
+
+        var result = await Controller($"?u=tggl&playlistId={TgglWishlist}&songIdToAdd=ext-deezer-song-11&f=json").UpdatePlaylist();
+
+        Assert.Equal("ok", Json(result).GetProperty("status").GetString());
+        foreach (var owner in new[] { "tggl", "anna" })
+        {
+            var wish = Assert.Single(_store.For(owner));
+            Assert.Equal(WishState.Waiting, wish.State);
+            Assert.Equal(0, wish.Attempts);
+            Assert.Null(wish.Error);
+            Assert.Equal(_time.Now.UtcDateTime, wish.NextAttemptUtc);
+        }
+    }
+
+    [Fact]
+    public async Task CreatePlaylist_OnWishlist_SongThatCannotBeWished_AnswersAnError()
+    {
+        _metadata.Setup(m => m.GetSongAsync("deezer", "12")).ReturnsAsync((Song?)null);
+
+        var result = await Controller($"?u=tggl&playlistId={TgglWishlist}&songId=ext-deezer-song-12&f=json").CreatePlaylist();
+
+        var error = Json(result).GetProperty("error");
+        Assert.Equal(0, error.GetProperty("code").GetInt32());
+        Assert.Equal("Some songs could not be wished, try again later", error.GetProperty("message").GetString());
+        Assert.Empty(_store.For("tggl"));
+    }
+
     [Fact]
     public async Task UpdatePlaylist_OtherUsersWishlist_IsRefused_AndNothingChanges()
     {
@@ -292,8 +434,11 @@ public class AudiobookWishlistTests : IDisposable
     {
         _store.Add(Wish("tggl", "1"));
         _store.Add(Wish("tggl", "2"));
+        _store.Add(Wish("tggl", "3"));
 
-        var result = await Controller($"?u=tggl&playlistId={TgglWishlist}&songIndexToRemove=1&f=json").UpdatePlaylist();
+        // The list shows 3, 2, 1
+        var result = await Controller(
+            $"?u=tggl&playlistId={TgglWishlist}&songIndexToRemove=0&songIndexToRemove=1&f=json").UpdatePlaylist();
 
         Assert.Equal("ok", Json(result).GetProperty("status").GetString());
         Assert.Equal("1", Assert.Single(_store.For("tggl")).AlbumId);

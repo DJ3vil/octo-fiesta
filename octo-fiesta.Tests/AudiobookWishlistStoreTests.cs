@@ -146,6 +146,73 @@ public class AudiobookWishlistStoreTests : IDisposable
     }
 
     [Fact]
+    public void Add_AlbumThatFailed_StartsOverForEveryOwner()
+    {
+        var s = NewStore();
+        s.Add(Wish("anna", "1")); s.Add(Wish("ben", "1"));
+        FailForGood(s, "1");
+        _time.Now = _time.Now.AddDays(2);
+
+        Assert.True(s.Add(Wish("clara", "1")));
+
+        foreach (var owner in new[] { "anna", "ben", "clara" })
+        {
+            AssertStartsOver(Assert.Single(s.For(owner)));
+            AssertStartsOver(Assert.Single(NewStore().For(owner)));
+        }
+        Assert.Equal("1", s.NextDue()!.AlbumId);
+    }
+
+    [Fact]
+    public void Add_SameOwnerWishesAFailedAlbumAgain_StartsOverForEveryOwner()
+    {
+        var s = NewStore();
+        s.Add(Wish("anna", "1")); s.Add(Wish("ben", "1"));
+        FailForGood(s, "1");
+        _time.Now = _time.Now.AddDays(2);
+
+        Assert.False(s.Add(Wish("anna", "1")));
+
+        foreach (var owner in new[] { "anna", "ben" })
+        {
+            AssertStartsOver(Assert.Single(s.For(owner)));
+            AssertStartsOver(Assert.Single(NewStore().For(owner)));
+        }
+    }
+
+    [Fact]
+    public void Add_AlbumWaitingForItsRetry_KeepsItsAttempts()
+    {
+        var s = NewStore();
+        s.Add(Wish("anna", "1"));
+        s.MarkFailed("1", "boom");
+
+        Assert.True(s.Add(Wish("ben", "1")));
+
+        var w = Assert.Single(s.For("ben"));
+        Assert.Equal(1, w.Attempts);
+        Assert.Equal("boom", w.Error);
+        Assert.Equal(_time.Now.UtcDateTime.AddHours(1), w.NextAttemptUtc);
+    }
+
+    private static void FailForGood(AudiobookWishlistStore s, string album)
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            s.MarkFailed(album, "boom");
+        }
+        Assert.Equal(WishState.Failed, s.For("anna")[0].State);
+    }
+
+    private void AssertStartsOver(AudiobookWish w)
+    {
+        Assert.Equal(WishState.Waiting, w.State);
+        Assert.Equal(0, w.Attempts);
+        Assert.Null(w.Error);
+        Assert.Equal(_time.Now.UtcDateTime, w.NextAttemptUtc);
+    }
+
+    [Fact]
     public void Store_UnreadableFile_StartsEmptyAndKeepsTheOldFile()
     {
         File.WriteAllText(File_, "{ not json");

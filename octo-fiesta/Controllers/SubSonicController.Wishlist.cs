@@ -36,6 +36,9 @@ public partial class SubsonicController
 
     private IActionResult WishlistNotFound(string format) => _responseBuilder.CreateError(format, 70, "Playlist not found");
 
+    private IActionResult WishesFailed(string format) =>
+        _responseBuilder.CreateError(format, 0, "Some songs could not be wished, try again later");
+
     private IActionResult GetWishlist(Dictionary<string, string> parameters)
     {
         var format = parameters.GetValueOrDefault("f", "xml");
@@ -48,7 +51,8 @@ public partial class SubsonicController
     /// <summary>
     /// updatePlaylist on the wishlist: removals first, as the positions refer to the list the
     /// client shows, then the songs to add. A new name or comment is ignored. A refused removal
-    /// changes nothing.
+    /// changes nothing. When a song cannot be wished the answer is an error, so the caller tries
+    /// again; the removals and the other songs take effect all the same.
     /// </summary>
     private async Task<IActionResult> UpdateWishlistAsync(Dictionary<string, string> parameters)
     {
@@ -70,11 +74,15 @@ public partial class SubsonicController
             }
         }
 
-        await AddToWishlistAsync(user, parameters, "songIdToAdd");
-        return _responseBuilder.CreateOkResponse(format);
+        return await AddToWishlistAsync(user, parameters, "songIdToAdd")
+            ? _responseBuilder.CreateOkResponse(format)
+            : WishesFailed(format);
     }
 
-    /// <summary>createPlaylist on the wishlist adds its songs; the wishes already there stay.</summary>
+    /// <summary>
+    /// createPlaylist on the wishlist adds its songs; the wishes already there stay. An error when
+    /// a song cannot be wished, as for updatePlaylist.
+    /// </summary>
     private async Task<IActionResult> CreateOnWishlistAsync(Dictionary<string, string> parameters)
     {
         var format = parameters.GetValueOrDefault("f", "xml");
@@ -84,16 +92,21 @@ public partial class SubsonicController
             return WishlistNotFound(format);
         }
 
-        await AddToWishlistAsync(user, parameters, "songId");
-        return _responseBuilder.CreateVirtualPlaylistResponse(format, _wishlist!.GetPlaylist(user));
+        return await AddToWishlistAsync(user, parameters, "songId")
+            ? _responseBuilder.CreateVirtualPlaylistResponse(format, _wishlist!.GetPlaylist(user))
+            : WishesFailed(format);
     }
 
-    private async Task AddToWishlistAsync(string user, Dictionary<string, string> parameters, string key)
+    /// <summary>False when one of the songs could not be wished.</summary>
+    private async Task<bool> AddToWishlistAsync(string user, Dictionary<string, string> parameters, string key)
     {
-        if (parameters.TryGetValue(key, out var rawIds) && !string.IsNullOrWhiteSpace(rawIds))
+        if (!parameters.TryGetValue(key, out var rawIds) || string.IsNullOrWhiteSpace(rawIds))
         {
-            await _wishlist!.AddSongsAsync(user, SplitIds(rawIds), HttpContext.RequestAborted);
+            return true;
         }
+
+        var (_, failed) = await _wishlist!.AddSongsAsync(user, SplitIds(rawIds), HttpContext.RequestAborted);
+        return failed == 0;
     }
 
     private IActionResult WishlistCannotBeDeleted(Dictionary<string, string> parameters)
@@ -125,6 +138,7 @@ public partial class SubsonicController
             {
                 if (await IsAudiobookSongAsync(provider, externalId))
                 {
+                    // A song that cannot be wished is logged by the service; playback reports nothing
                     await _wishlist!.AddSongsAsync(user, new[] { $"ext-{provider}-song-{externalId}" }, stopping);
                 }
             }

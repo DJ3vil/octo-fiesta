@@ -20,10 +20,13 @@ public static class AudiobookFolderNamer
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
 
-    /// <summary>Relative folder below the audiobook download path. Every part is safe for the file system.</summary>
+    /// <summary>
+    /// Relative folder below the audiobook download path. Every part is safe for the file system
+    /// and never hidden.
+    /// </summary>
     public static string RelativeFolder(string artist, string albumTitle)
     {
-        var artistFolder = PathHelper.SanitizeFolderName(artist);
+        var artistFolder = SafePart(artist);
         return Path.Combine(artistFolder, artistFolder, EpisodeFolder(albumTitle));
     }
 
@@ -32,10 +35,18 @@ public static class AudiobookFolderNamer
         var match = EpisodePattern.Match(albumTitle ?? string.Empty);
         if (!match.Success || !int.TryParse(match.Groups[1].Value, out var number))
         {
-            return PathHelper.SanitizeFolderName(albumTitle ?? string.Empty);
+            return SafePart(albumTitle);
         }
 
         var title = HoerspielSuffix.Replace(match.Groups[2].Value, string.Empty).Trim();
-        return PathHelper.SanitizeFolderName($"{number:D3} - {title}");
+        return SafePart($"{number:D3} - {title}");
+    }
+
+    /// <summary>A sanitized folder name without leading dots or spaces, so no hidden folder is created.</summary>
+    private static string SafePart(string? name)
+    {
+        var part = PathHelper.SanitizeFolderName(name ?? string.Empty).TrimStart('.', ' ');
+        // Nothing left: the sanitizer's own name for an empty folder
+        return part.Length > 0 ? part : PathHelper.SanitizeFolderName(part);
     }
 }

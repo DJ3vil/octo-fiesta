@@ -48,29 +48,51 @@ public class AudiobookWishlistStore
         }
     }
 
-    /// <summary>False when the owner already wishes this album.</summary>
+    /// <summary>
+    /// False when the owner already wishes this album. A new wish adopts the state of the album's
+    /// other wishes. Wishing an album that failed, also by an owner who wishes it already, starts
+    /// it over for every owner: waiting, due now, no attempts, no error.
+    /// </summary>
     public bool Add(AudiobookWish wish)
     {
         lock (_lock)
         {
-            if (_wishes.Any(w => w.Owner == wish.Owner && w.AlbumId == wish.AlbumId))
+            var album = _wishes.Where(w => w.AlbumId == wish.AlbumId).ToList();
+            var startOver = album.Any(w => w.State == WishState.Failed);
+            if (startOver)
             {
-                return false;
+                var now = Now();
+                foreach (var w in album)
+                {
+                    w.State = WishState.Waiting;
+                    w.Attempts = 0;
+                    w.NextAttemptUtc = now;
+                    w.Error = null;
+                }
             }
 
-            var copy = wish.Clone();
-            var existing = _wishes.FirstOrDefault(w => w.AlbumId == wish.AlbumId);
-            if (existing != null)
+            var isNew = album.All(w => w.Owner != wish.Owner);
+            if (isNew)
             {
-                copy.State = existing.State;
-                copy.Attempts = existing.Attempts;
-                copy.NextAttemptUtc = existing.NextAttemptUtc;
-                copy.Error = existing.Error;
+                var copy = wish.Clone();
+                var existing = album.FirstOrDefault();
+                if (existing != null)
+                {
+                    copy.State = existing.State;
+                    copy.Attempts = existing.Attempts;
+                    copy.NextAttemptUtc = existing.NextAttemptUtc;
+                    copy.Error = existing.Error;
+                }
+
+                _wishes.Add(copy);
             }
 
-            _wishes.Add(copy);
-            Save();
-            return true;
+            if (isNew || startOver)
+            {
+                Save();
+            }
+
+            return isNew;
         }
     }
 

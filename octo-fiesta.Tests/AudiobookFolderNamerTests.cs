@@ -10,6 +10,10 @@ public class AudiobookFolderNamerTests
     [InlineData("Folge 459: Die Robo-Ente (Das Original-Hörspiel zur TV-Serie)", "459 - Die Robo-Ente")]
     [InlineData("Paw Patrol Folgen 17-19: Leckerlis auf Eis", "Paw Patrol Folgen 17-19_ Leckerlis auf Eis")]
     [InlineData("Adventskalender - 24 Tage voller Spannung!", "Adventskalender - 24 Tage voller Spannung!")]
+    // No hidden folder
+    [InlineData("...und dann", "und dann")]
+    [InlineData(" . .und dann.", "und dann")]
+    [InlineData("...", "Unknown")]
     public void EpisodeFolder_FollowsTheRules(string albumTitle, string expected)
     {
         var path = AudiobookFolderNamer.RelativeFolder("Paw Patrol", albumTitle);
@@ -29,6 +33,13 @@ public class AudiobookFolderNamerTests
         var path = AudiobookFolderNamer.RelativeFolder("Die drei ??? Kids", "Folge 104: Teuflische Küche");
         Assert.DoesNotContain("?", path);
         Assert.EndsWith("104 - Teuflische Küche", path);
+    }
+
+    [Fact]
+    public void RelativeFolder_LeadingDotsInArtist_AreDropped()
+    {
+        Assert.Equal(Path.Combine("hidden", "hidden", "133 - Rüsselchens Rettung"),
+            AudiobookFolderNamer.RelativeFolder("..hidden", "Folge 133: Rüsselchens Rettung"));
     }
 
     [Fact]
