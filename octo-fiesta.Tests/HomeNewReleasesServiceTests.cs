@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -266,6 +267,24 @@ public class HomeNewReleasesServiceTests : IDisposable
         Assert.Equal("tok", used["t"]);
         Assert.False(used.ContainsKey("f"));
         Assert.False(used.ContainsKey("type"));
+    }
+
+    [Fact]
+    public async Task Refresh_RunsOutsideTheTriggeringRequest()
+    {
+        // The refresh outlives the request, so it must not see the request's HttpContext
+        var accessor = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
+        var read = false;
+        HttpContext? seen = null;
+        _reader.Setup(r => r.ReadAsync(It.IsAny<IReadOnlyDictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .Callback(() => (read, seen) = (true, accessor.HttpContext))
+            .ReturnsAsync(Listening("Poppy"));
+        var service = Service();
+
+        await TouchAndWait(service, Request());
+
+        Assert.True(read);
+        Assert.Null(seen);
     }
 
     [Fact]

@@ -93,18 +93,23 @@ public sealed class HomeNewReleasesService : IDisposable
                 return;
             }
 
-            _ = Task.Run(async () =>
+            // The refresh outlives the request: it must not see the request's HttpContext, which is
+            // not thread-safe and would give only some of its Navidrome calls the client's address
+            using (ExecutionContext.SuppressFlow())
             {
-                try
+                _ = Task.Run(async () =>
                 {
-                    await RefreshAsync(key, auth);
-                }
-                finally
-                {
-                    _running.TryRemove(new KeyValuePair<string, Task>(key, done.Task));
-                    done.TrySetResult();
-                }
-            });
+                    try
+                    {
+                        await RefreshAsync(key, auth);
+                    }
+                    finally
+                    {
+                        _running.TryRemove(new KeyValuePair<string, Task>(key, done.Task));
+                        done.TrySetResult();
+                    }
+                });
+            }
         }
         catch (Exception ex)
         {
