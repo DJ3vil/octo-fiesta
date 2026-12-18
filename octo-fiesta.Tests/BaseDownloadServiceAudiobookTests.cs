@@ -61,6 +61,51 @@ public class BaseDownloadServiceAudiobookTests : IDisposable
     }
 
     [Fact]
+    public async Task DownloadTrackToFolderAsync_WritesNumberedFile_WithTags()
+    {
+        var folder = Path.Combine(_libraryPath, ".laden", "album");
+        var song = new Song { ExternalId = "1", Track = 3, Title = "Kapitel 03: Rüsselchens Rettung (Folge 133)", Album = "Folge 133: Rüsselchens Rettung", Artist = "Paw Patrol" };
+        var service = CreateService();
+        service.Payload = (".mp3", Mp3Frames());
+
+        var path = await service.DownloadTrackToFolderAsync(Provider, song, folder).WaitAsync(Timeout);
+
+        Assert.Equal(Path.Combine(folder, "03 - Kapitel 03_ Rüsselchens Rettung (Folge 133).mp3"), path);
+        Assert.Equal([path], Directory.GetFileSystemEntries(folder));
+        using var tagged = TagLib.File.Create(path);
+        Assert.Equal(song.Title, tagged.Tag.Title);
+        Assert.Equal(song.Album, tagged.Tag.Album);
+        _localLibrary.Verify(l => l.RegisterDownloadedSongAsync(It.IsAny<Song>(), It.IsAny<string>(), It.IsAny<string?>()), Times.Never);
+        _localLibrary.Verify(l => l.TriggerLibraryScanAsync(), Times.Never);
+    }
+
+    [Fact]
+    public async Task DownloadTrackToFolderAsync_LeavesNoFileBehind_WhenTheDownloadFails()
+    {
+        var folder = Path.Combine(_libraryPath, ".laden", "album");
+        var song = new Song { ExternalId = "1", Track = 1, Title = "Kapitel 1", Artist = "Paw Patrol" };
+        var service = CreateService();
+        service.FailWith = new HttpRequestException("provider down");
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => service.DownloadTrackToFolderAsync(Provider, song, folder));
+
+        Assert.Empty(Directory.GetFileSystemEntries(folder));
+    }
+
+    [Fact]
+    public async Task DownloadTrackToFolderAsync_LeavesNoFileBehind_WhenTheStreamBreaks()
+    {
+        var folder = Path.Combine(_libraryPath, ".laden", "album");
+        var song = new Song { ExternalId = "1", Track = 1, Title = "Kapitel 1", Artist = "Paw Patrol" };
+        var service = CreateService();
+        service.BreakStream = true;
+
+        await Assert.ThrowsAsync<IOException>(() => service.DownloadTrackToFolderAsync(Provider, song, folder));
+
+        Assert.Empty(Directory.GetFileSystemEntries(folder));
+    }
+
+    [Fact]
     public async Task DownloadSongAsync_AudiobookTrack_GoesToCache_NotLibrary()
     {
         SetupAlbum(AudiobookGenres, "111");
@@ -283,6 +328,14 @@ public class BaseDownloadServiceAudiobookTests : IDisposable
         return existing;
     }
 
+    /// <summary>A few silent MPEG-1 Layer III frames, enough for TagLib to open and tag the file.</summary>
+    private static byte[] Mp3Frames()
+    {
+        var frame = new byte[417];
+        frame[0] = 0xFF; frame[1] = 0xFB; frame[2] = 0x90; frame[3] = 0x00;
+        return Enumerable.Range(0, 20).SelectMany(_ => frame).ToArray();
+    }
+
     private void AssertNothingInTheLibrary()
     {
         _localLibrary.Verify(l => l.RegisterDownloadedSongAsync(It.IsAny<Song>(), It.IsAny<string>(), It.IsAny<string?>()), Times.Never);
@@ -395,6 +448,15 @@ public class BaseDownloadServiceAudiobookTests : IDisposable
         /// <summary>When set, provider downloads wait for it before sending any bytes.</summary>
         public TaskCompletionSource? Gate { get; set; }
 
+        /// <summary>When set, provider downloads throw it.</summary>
+        public Exception? FailWith { get; set; }
+
+        /// <summary>When set, the provider stream fails after its first bytes.</summary>
+        public bool BreakStream { get; set; }
+
+        /// <summary>When set, the provider delivers this file (extension, bytes) instead of the FLAC header.</summary>
+        public (string Extension, byte[] Bytes)? Payload { get; set; }
+
         protected override string ProviderName => Provider;
 
         public FakeDownloadService(
@@ -422,7 +484,24 @@ public class BaseDownloadServiceAudiobookTests : IDisposable
             {
                 await gate.Task.WaitAsync(cancellationToken);
             }
-            return new DownloadResult(new MemoryStream(FlacHeader.ToArray()), ".flac", "FLAC");
+            if (FailWith != null)
+            {
+                throw FailWith;
+            }
+            var (extension, bytes) = Payload ?? (".flac", FlacHeader);
+            Stream stream = BreakStream ? new BrokenStream(bytes) : new MemoryStream(bytes.ToArray());
+            return new DownloadResult(stream, extension, "FLAC");
         }
+    }
+
+    /// <summary>Delivers its bytes, then fails like a dropped connection.</summary>
+    private sealed class BrokenStream(byte[] bytes) : MemoryStream(bytes.ToArray())
+    {
+        public override int Read(byte[] buffer, int offset, int count) => Fail(base.Read(buffer, offset, count));
+        public override int Read(Span<byte> buffer) => Fail(base.Read(buffer));
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(Fail(base.Read(buffer.Span)));
+
+        private static int Fail(int read) => read > 0 ? read : throw new IOException("connection reset");
     }
 }

@@ -476,6 +476,8 @@ public class PlaylistSyncServiceTests : IDisposable
         public Task<bool> PermanentizeCachedSongAsync(string externalProvider, string externalId, CancellationToken cancellationToken = default)
             => Task.FromResult(false);
         public Task<bool> IsAvailableAsync() => Task.FromResult(true);
+        public Task<string> DownloadTrackToFolderAsync(string externalProvider, Song song, string folder, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 
     private static Song PlaylistTrack(string id, string title) =>

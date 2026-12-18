@@ -653,6 +653,57 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
         }
     }
 
+    /// <summary>
+    /// Downloads one track into the given folder as "NN - Title.ext" and tags it. This is a direct
+    /// path: no audiobook decision, no mapping, no scan, no playlist file, no cache. The file is
+    /// written under a hidden name and renamed at the end, so the folder never holds a partial file.
+    /// </summary>
+    public async Task<string> DownloadTrackToFolderAsync(string externalProvider, Song song, string folder, CancellationToken cancellationToken = default)
+    {
+        EnsureProvider(externalProvider);
+        if (string.IsNullOrEmpty(song.ExternalId))
+        {
+            throw new ArgumentException("The song has no external id", nameof(song));
+        }
+        EnsureDirectoryExists(folder);
+
+        if (_backgroundPacer.Enabled)
+        {
+            await _backgroundPacer.WaitTurnAsync(cancellationToken);
+        }
+
+        await _backgroundQueue.WaitAsync(cancellationToken);
+        string? workPath = null;
+        try
+        {
+            var downloadResult = await DownloadTrackAsync(song.ExternalId, song, cancellationToken);
+
+            workPath = Path.Combine(folder, $".{Guid.NewGuid():N}{Path.GetExtension(downloadResult.Extension)}");
+            await using (var outputFile = IOFile.Create(workPath))
+            {
+                await CopyWithProgressAsync(downloadResult.DownloadStream, outputFile, song.Title, cancellationToken);
+            }
+
+            workPath = CorrectExtensionIfNeeded(workPath);
+            await WriteMetadataAsync(workPath, song, cancellationToken);
+
+            var fileName = PathHelper.SanitizeFileName($"{song.Track ?? 0:00} - {song.Title}");
+            var target = MoveToUniquePath(workPath, Path.Combine(folder, fileName + Path.GetExtension(workPath)));
+            workPath = null;
+            Logger.LogInformation("Downloaded track to: {Path}", target);
+            return target;
+        }
+        catch
+        {
+            TryDeleteIncompleteFile(workPath);
+            throw;
+        }
+        finally
+        {
+            _backgroundQueue.Release();
+        }
+    }
+
     private enum DownloadKind { Background, Upgrade, Playback }
 
     /// <summary>

@@ -71,6 +71,14 @@ public interface IDownloadService
     void DownloadFullAlbumInBackgroundToPermanent(string externalProvider, string albumExternalId);
     
     /// <summary>
+    /// Downloads one track into the given folder as "NN - Title.ext" and tags it. Nothing else:
+    /// no library mapping, no scan, no playlist file, no cache entry. On failure the folder is
+    /// left without a partial file and the exception propagates.
+    /// </summary>
+    /// <returns>Path of the written file</returns>
+    Task<string> DownloadTrackToFolderAsync(string externalProvider, Song song, string folder, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Checks if a song is currently being downloaded
     /// </summary>
     DownloadInfo? GetDownloadStatus(string songId);
