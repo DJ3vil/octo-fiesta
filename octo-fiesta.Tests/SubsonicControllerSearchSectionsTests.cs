@@ -153,6 +153,36 @@ public class SubsonicControllerSearchSectionsTests
         Assert.Equal(3, items.Count(i => ((string?)i.Attribute("id"))!.StartsWith("ext-deezer-")));
     }
 
+    [Fact]
+    public void MarkAsLibrary_ChangesOnlyProviderItems_Json()
+    {
+        var library = new Dictionary<string, object> { ["id"] = "al1", ["name"] = "Local Album" };
+        var marked = new Dictionary<string, object> { ["id"] = "al2", ["isExternal"] = false };
+        var deezer = new Dictionary<string, object> { ["id"] = "ext-deezer-album-2", ["isExternal"] = true };
+
+        SearchSectionsService.MarkAsLibrary(new object[] { library, marked, deezer });
+
+        Assert.Equal(new[] { "id", "name" }, library.Keys);
+        Assert.Equal(false, marked["isExternal"]);
+        Assert.Equal(false, deezer["isExternal"]);
+    }
+
+    [Fact]
+    public void MarkAsLibrary_ChangesOnlyProviderItems_Xml()
+    {
+        XNamespace ns = "http://subsonic.org/restapi";
+        var library = new XElement(ns + "album", new XAttribute("id", "al1"), new XAttribute("name", "Local Album"));
+        var marked = new XElement(ns + "album", new XAttribute("id", "al2"), new XAttribute("isExternal", "false"));
+        var deezer = new XElement(ns + "album", new XAttribute("id", "ext-deezer-album-2"), new XAttribute("isExternal", "true"));
+
+        SearchSectionsService.MarkAsLibrary(new object[] { library, marked, deezer });
+
+        Assert.Null(library.Attribute("isExternal"));
+        Assert.Equal(new[] { "id", "name" }, library.Attributes().Select(a => a.Name.LocalName));
+        Assert.Equal("false", marked.Attribute("isExternal")!.Value);
+        Assert.Equal("false", deezer.Attribute("isExternal")!.Value);
+    }
+
     private static async Task AssertDeezerStaysExternal(SubsonicController controller)
     {
         var sections = await JsonSections(controller);

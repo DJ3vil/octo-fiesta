@@ -35,8 +35,8 @@ public class SearchSectionsService
         _settings.AppliesTo(user, client) && _settings.PlaylistSeconds > 0;
 
     /// <summary>
-    /// Marks the items as library items (isExternal false). Ids and order stay. Items that are
-    /// neither a JSON dictionary nor an XML element are left as they are.
+    /// Marks the provider items (isExternal true) as library items (isExternal false). Ids and
+    /// order stay. Every other item is left exactly as it is, also one without isExternal.
     /// </summary>
     public static void MarkAsLibrary(IEnumerable<object> items)
     {
@@ -44,10 +44,10 @@ public class SearchSectionsService
         {
             switch (item)
             {
-                case Dictionary<string, object> dict:
+                case Dictionary<string, object> dict when dict.TryGetValue("isExternal", out var external) && external is true:
                     dict["isExternal"] = false;
                     break;
-                case XElement element:
+                case XElement element when element.Attribute("isExternal")?.Value == "true":
                     element.SetAttributeValue("isExternal", "false");
                     break;
             }
