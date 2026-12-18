@@ -10,7 +10,6 @@ using octo_fiesta.Services.Subsonic;
 using TagLib;
 using IOFile = System.IO.File;
 using System.Collections.Concurrent;
-using Microsoft.Extensions.Options;
 
 namespace octo_fiesta.Services.Common;
 
@@ -139,8 +138,7 @@ public abstract class BaseDownloadService : IDownloadService, IDisposable
         CachePath = PathHelper.GetCachePath();
 
         // Read here rather than injected, so the provider services keep their constructors
-        var audiobookSettings = configuration.GetSection(AudiobookSettings.SectionName).Get<AudiobookSettings>() ?? new AudiobookSettings();
-        _audiobooks = new AudiobookDetector(Options.Create(audiobookSettings));
+        _audiobooks = AudiobookDetector.FromConfiguration(configuration);
 
         if (!Directory.Exists(CachePath))
         {

@@ -16,6 +16,12 @@ public class AudiobookDetector
         _settings = settings;
     }
 
+    /// <summary>
+    /// For services that only get the configuration, so their constructors stay as they are.
+    /// </summary>
+    public static AudiobookDetector FromConfiguration(IConfiguration configuration) =>
+        new(Options.Create(configuration.GetSection(AudiobookSettings.SectionName).Get<AudiobookSettings>() ?? new AudiobookSettings()));
+
     /// <summary>True when the audiobook feature is configured.</summary>
     public bool Enabled => _settings.Value.Enabled;
 

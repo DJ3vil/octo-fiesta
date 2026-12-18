@@ -6,7 +6,9 @@ using octo_fiesta.Models.Domain;
 using octo_fiesta.Models.Search;
 using octo_fiesta.Models.Settings;
 using octo_fiesta.Models.Subsonic;
+using octo_fiesta.Models.Download;
 using octo_fiesta.Services;
+using octo_fiesta.Services.Common;
 using octo_fiesta.Services.Subsonic;
 
 namespace octo_fiesta.Tests;
@@ -17,6 +19,9 @@ public class PlaylistSyncServiceTests : IDisposable
     private readonly IConfiguration _configuration;
     private readonly IOptions<SubsonicSettings> _subsonicSettings;
     private readonly string _tempDir;
+
+    // Folder of this test's own files in the shared cache directory
+    private readonly string _cacheDir = Path.Combine(PathHelper.GetCachePath(), "playlist-sync-tests-" + Guid.NewGuid().ToString("N"));
     
     public PlaylistSyncServiceTests()
     {
@@ -42,9 +47,12 @@ public class PlaylistSyncServiceTests : IDisposable
     
     public void Dispose()
     {
-        if (Directory.Exists(_tempDir))
+        foreach (var dir in new[] { _tempDir, _cacheDir })
         {
-            try { Directory.Delete(_tempDir, true); } catch { }
+            if (Directory.Exists(dir))
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
         }
     }
     
@@ -439,6 +447,123 @@ public class PlaylistSyncServiceTests : IDisposable
         // Assert - verify correct provider and ID were passed
         Assert.Equal("deezer", deezerService.LastPlaylistProvider);
         Assert.Equal("12345", deezerService.LastPlaylistExternalId);
+    }
+
+    #endregion
+
+    #region Audiobooks in M3U files
+
+    /// <summary>
+    /// Fake Deezer download service - GetType().Name contains "Deezer". Serves fixed paths per track.
+    /// </summary>
+    private class FakeDeezerDownloadService : IDownloadService
+    {
+        public Dictionary<string, string> Paths { get; } = new();
+
+        public Task<string> DownloadSongAsync(string externalProvider, string externalId, CancellationToken cancellationToken = default)
+            => Task.FromResult(Paths[externalId]);
+        public Task<string> DownloadSongToPermanentAsync(string externalProvider, string externalId, CancellationToken cancellationToken = default)
+            => Task.FromResult(Paths[externalId]);
+        public Task<string?> GetLocalPathIfExistsAsync(string externalProvider, string externalId, CancellationToken cancellationToken = default)
+            => Task.FromResult(Paths.GetValueOrDefault(externalId));
+        public Task<(Stream Stream, string FilePath)> DownloadAndStreamAsync(string externalProvider, string externalId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public void UpgradeQualityInBackground(string externalProvider, string externalId) { }
+        public void DownloadRemainingAlbumTracksInBackground(string externalProvider, string albumExternalId, string excludeTrackExternalId) { }
+        public void DownloadFullAlbumInBackground(string externalProvider, string albumExternalId) { }
+        public void DownloadFullAlbumInBackgroundToPermanent(string externalProvider, string albumExternalId) { }
+        public DownloadInfo? GetDownloadStatus(string songId) => null;
+        public Task<bool> PermanentizeCachedSongAsync(string externalProvider, string externalId, CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
+        public Task<bool> IsAvailableAsync() => Task.FromResult(true);
+    }
+
+    private static Song PlaylistTrack(string id, string title) =>
+        new() { ExternalProvider = "deezer", ExternalId = id, Title = title, Artist = "Artist", Duration = 60 };
+
+    private static string CreateFile(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, [1, 2, 3]);
+        return path;
+    }
+
+    /// <summary>
+    /// A playlist with a music track in the library and an audiobook track that is only ever in the cache.
+    /// </summary>
+    private (PlaylistSyncService Service, Song Music, string MusicPath, string AudiobookPath) CreateMixedPlaylist(StorageMode storageMode)
+    {
+        var musicPath = CreateFile(Path.Combine(_tempDir, "Artist", "Album", "01 - Song.flac"));
+        var audiobookPath = CreateFile(Path.Combine(_cacheDir, "Narrator", "Folge 1", "01 - Kapitel 1.flac"));
+        var music = PlaylistTrack("1", "Song");
+        var metadata = new FakeDeezerMetadataService
+        {
+            PlaylistToReturn = new ExternalPlaylist { Name = "Mix", ExternalId = "77" },
+            TracksToReturn = [music, PlaylistTrack("2", "Kapitel 1")]
+        };
+        var downloads = new FakeDeezerDownloadService();
+        downloads.Paths["1"] = musicPath;
+        downloads.Paths["2"] = audiobookPath;
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                { "Library:DownloadPath", _tempDir },
+                { "Audiobooks:DownloadPath", Path.Combine(_tempDir, "audiobooks") }
+            })
+            .Build();
+        var service = new PlaylistSyncService(
+            new IMusicMetadataService[] { metadata },
+            new IDownloadService[] { downloads },
+            configuration,
+            Options.Create(new SubsonicSettings { PlaylistsDirectory = "playlists", EnableExternalPlaylists = true, StorageMode = storageMode }),
+            _mockLogger.Object);
+        return (service, music, musicPath, audiobookPath);
+    }
+
+    private string ReadM3U() => File.ReadAllText(Path.Combine(_tempDir, "playlists", "Mix.m3u"));
+
+    private string M3ULine(string path) => Path.GetRelativePath(Path.Combine(_tempDir, "playlists"), path).Replace('\\', '/');
+
+    [Fact]
+    public async Task DownloadFullPlaylist_PermanentModeWithAudiobooks_LeavesCachedAudiobookOutOfTheM3U()
+    {
+        var (service, _, musicPath, audiobookPath) = CreateMixedPlaylist(StorageMode.Permanent);
+
+        await service.DownloadFullPlaylistAsync("pl-deezer-77");
+        await service.StopCleanupAsync();
+
+        var m3u = ReadM3U();
+        Assert.Contains(M3ULine(musicPath), m3u);
+        Assert.DoesNotContain(M3ULine(audiobookPath), m3u);
+        Assert.DoesNotContain("Kapitel 1", m3u);
+    }
+
+    [Fact]
+    public async Task AddTrackToM3U_PermanentModeWithAudiobooks_RebuildLeavesCachedAudiobookOut()
+    {
+        var (service, music, musicPath, audiobookPath) = CreateMixedPlaylist(StorageMode.Permanent);
+
+        await service.AddTrackToM3UAsync("pl-deezer-77", music, musicPath);
+        await service.StopCleanupAsync();
+
+        var m3u = ReadM3U();
+        Assert.Contains(M3ULine(musicPath), m3u);
+        Assert.DoesNotContain(M3ULine(audiobookPath), m3u);
+        Assert.DoesNotContain("Kapitel 1", m3u);
+    }
+
+    [Fact]
+    public async Task AddTrackToM3U_CacheModeWithAudiobooks_KeepsCachedTracks()
+    {
+        // In Cache mode every track is a cache file: nothing changes there
+        var (service, music, musicPath, audiobookPath) = CreateMixedPlaylist(StorageMode.Cache);
+
+        await service.AddTrackToM3UAsync("pl-deezer-77", music, musicPath);
+        await service.StopCleanupAsync();
+
+        var m3u = ReadM3U();
+        Assert.Contains(M3ULine(musicPath), m3u);
+        Assert.Contains(M3ULine(audiobookPath), m3u);
     }
 
     #endregion

@@ -6,8 +6,10 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Moq.Protected;
 using octo_fiesta.Controllers;
+using octo_fiesta.Models.Domain;
 using octo_fiesta.Models.Settings;
 using octo_fiesta.Services;
+using octo_fiesta.Services.Audiobooks;
 using octo_fiesta.Services.Local;
 using octo_fiesta.Services.Subsonic;
 using System.Net;
@@ -48,7 +50,8 @@ public class SubsonicControllerUpdatePlaylistTests
         Dictionary<string, string> queryParams,
         HttpResponseMessage proxyResponse,
         Func<HttpRequestMessage, HttpResponseMessage>? responseFactory = null,
-        Action<HttpRequestMessage>? captureRequest = null)
+        Action<HttpRequestMessage>? captureRequest = null,
+        AudiobookDetector? audiobooks = null)
     {
         // We can't easily mock SubsonicProxyService (concrete class with HttpClient dependency)
         // So we create a real one with a mocked HttpClient
@@ -88,7 +91,8 @@ public class SubsonicControllerUpdatePlaylistTests
             proxyService,
             appLifetimeMock.Object,
             _mockLogger.Object,
-            playlistSyncService: null);
+            playlistSyncService: null,
+            audiobooks: audiobooks);
 
         // Set up HttpContext with query parameters
         var httpContext = new DefaultHttpContext();
@@ -241,5 +245,65 @@ public class SubsonicControllerUpdatePlaylistTests
         _mockDownloadService.Verify(
             x => x.DownloadSongToPermanentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    private static AudiobookDetector AudiobooksEnabled() =>
+        new(Options.Create(new AudiobookSettings { DownloadPath = "/audiobooks" }));
+
+    [Fact]
+    public async Task UpdatePlaylist_AudiobookSong_DownloadsNothing()
+    {
+        SetupNotYetLocal(inCache: true);
+        var lookedUp = new ManualResetEventSlim(false);
+        _mockMetadataService
+            .Setup(x => x.GetSongAsync("deezer", "456"))
+            .Callback(lookedUp.Set)
+            .ReturnsAsync(new Song { ExternalProvider = "deezer", ExternalId = "456", Title = "Kapitel 1", GenreIds = [457] });
+        var requests = new List<string>();
+        var controller = CreateController(
+            queryParams: new Dictionary<string, string>
+            {
+                { "playlistId", "42" }, { "songIdToAdd", "ext-deezer-song-456&songIdToAdd=lib1" }, { "f", "json" }
+            },
+            proxyResponse: Ok(),
+            responseFactory: _ => Ok(),
+            captureRequest: req => { lock (requests) requests.Add(req.RequestUri!.PathAndQuery); },
+            audiobooks: AudiobooksEnabled());
+
+        var result = await controller.UpdatePlaylist();
+
+        Assert.IsType<FileContentResult>(result);
+        Assert.True(lookedUp.Wait(TimeSpan.FromSeconds(2)), "The song was not looked up.");
+        await Task.Delay(200);
+        Assert.Single(requests);
+        _mockDownloadService.Verify(x => x.PermanentizeCachedSongAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockDownloadService.Verify(x => x.DownloadSongToPermanentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockLocalLibraryService.Verify(x => x.WaitForLocalIdAfterScanAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdatePlaylist_MusicSong_StillAddedOnceDownloaded_WhenAudiobooksEnabled()
+    {
+        SetupNotYetLocal(inCache: false);
+        _mockMetadataService
+            .Setup(x => x.GetSongAsync("deezer", "456"))
+            .ReturnsAsync(new Song { ExternalProvider = "deezer", ExternalId = "456", Title = "Song", GenreIds = [132] });
+        var requests = new List<string>();
+        var controller = CreateController(
+            queryParams: new Dictionary<string, string>
+            {
+                { "playlistId", "42" }, { "songIdToAdd", "ext-deezer-song-456&songIdToAdd=lib1" }, { "f", "json" }
+            },
+            proxyResponse: Ok(),
+            responseFactory: _ => Ok(),
+            captureRequest: req => { lock (requests) requests.Add(req.RequestUri!.PathAndQuery); },
+            audiobooks: AudiobooksEnabled());
+
+        await controller.UpdatePlaylist();
+
+        await WaitForAsync(() => requests.Count == 2);
+        Assert.Contains("/rest/updatePlaylist?", requests[1]);
+        Assert.Contains("songIdToAdd=777", requests[1]);
+        _mockDownloadService.Verify(x => x.DownloadSongToPermanentAsync("deezer", "456", It.IsAny<CancellationToken>()), Times.Once);
     }
 }

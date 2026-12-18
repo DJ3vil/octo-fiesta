@@ -1771,9 +1771,10 @@ public partial class SubsonicController : ControllerBase
     }
 
     /// <summary>
-    /// A starred audiobook track is not downloaded at all: audiobooks never go into the music
-    /// library. Search results carry no genres, so the song is looked up in full. A failed lookup
-    /// counts as music; the download service still keeps audiobooks out of the library.
+    /// An audiobook track that is starred or added to a playlist is not downloaded at all:
+    /// audiobooks never go into the music library. Search results carry no genres, so the song is
+    /// looked up in full. A failed lookup counts as music; the download service still keeps
+    /// audiobooks out of the library.
     /// </summary>
     private async Task<bool> IsAudiobookSongAsync(string provider, string externalId)
     {
@@ -1793,12 +1794,12 @@ public partial class SubsonicController : ControllerBase
         catch (Exception ex)
         {
             // Only the exception type: provider messages may carry request details
-            _logger.LogWarning("Could not check whether starred song {Provider}:{ExternalId} is an audiobook track ({Error}), treating it as music",
+            _logger.LogWarning("Could not check whether song {Provider}:{ExternalId} is an audiobook track ({Error}), treating it as music",
                 provider, externalId, ex.GetType().Name);
             return false;
         }
 
-        _logger.LogInformation("Starred song {Provider}:{ExternalId} is an audiobook track, not downloaded", provider, externalId);
+        _logger.LogInformation("Song {Provider}:{ExternalId} is an audiobook track, not downloaded into the library", provider, externalId);
         return true;
     }
 
@@ -2424,6 +2425,12 @@ public partial class SubsonicController : ControllerBase
         if (!string.IsNullOrEmpty(localId))
         {
             return localId;
+        }
+
+        // Never downloaded into the library, so there is nothing to add: no download, no scan
+        if (await IsAudiobookSongAsync(provider, externalId))
+        {
+            return null;
         }
 
         _logger.LogInformation("Song {SongId} is not available locally yet. Downloading before playlist update.", songId);

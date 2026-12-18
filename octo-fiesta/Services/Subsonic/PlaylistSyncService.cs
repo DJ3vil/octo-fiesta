@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using octo_fiesta.Models.Domain;
 using octo_fiesta.Models.Settings;
 using octo_fiesta.Models.Subsonic;
+using octo_fiesta.Services.Audiobooks;
 using octo_fiesta.Services.Common;
 using IOFile = System.IO.File;
 
@@ -24,6 +25,10 @@ public class PlaylistSyncService
     private readonly IConfiguration _configuration;
     private readonly SubsonicSettings _subsonicSettings;
     private readonly ILogger<PlaylistSyncService> _logger;
+
+    // In Permanent mode the cache holds nothing but audiobook tracks, which never go into playlist
+    // files. Null when cached tracks belong in them (Cache mode, or audiobooks off).
+    private readonly string? _leftOutCacheFolder;
     
     // In-memory cache to track which playlist a track belongs to
     // Key: trackId (format: ext-{provider}-{externalId}), Value: playlistId
@@ -58,6 +63,11 @@ public class PlaylistSyncService
         _subsonicSettings = subsonicSettings.Value;
         _logger = logger;
         
+        if (_subsonicSettings.StorageMode == StorageMode.Permanent && AudiobookDetector.FromConfiguration(configuration).Enabled)
+        {
+            _leftOutCacheFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(PathHelper.GetCachePath())) + Path.DirectorySeparatorChar;
+        }
+
         _musicDirectory = DownloadPathResolver.GetSharedPath(configuration);
         _playlistDirectory = Path.Combine(_musicDirectory, _subsonicSettings.PlaylistsDirectory ?? "playlists");
         
@@ -234,6 +244,18 @@ public class PlaylistSyncService
     /// </summary>
     private async Task CreateM3UPlaylistAsync(string playlistName, List<(Song Song, string LocalPath)> tracks)
     {
+        var kept = tracks.Where(t => BelongsInPlaylistFile(t.LocalPath)).ToList();
+        if (kept.Count < tracks.Count)
+        {
+            _logger.LogInformation("Leaving {Count} cached audiobook track(s) out of M3U playlist '{PlaylistName}'",
+                tracks.Count - kept.Count, playlistName);
+        }
+        if (kept.Count == 0)
+        {
+            return;
+        }
+        tracks = kept;
+
         try
         {
             // Sanitize playlist name for file system
@@ -266,7 +288,14 @@ public class PlaylistSyncService
             throw;
         }
     }
-    
+
+    /// <summary>
+    /// False for a cached audiobook track in Permanent mode: it is only played from the cache and
+    /// never goes into a playlist file.
+    /// </summary>
+    private bool BelongsInPlaylistFile(string localPath) =>
+        _leftOutCacheFolder == null || !Path.GetFullPath(localPath).StartsWith(_leftOutCacheFolder, StringComparison.Ordinal);
+
     /// <summary>
     /// Adds a track to an existing M3U playlist or creates it if it doesn't exist.
     /// Called when individual tracks are played/downloaded (NOT during full playlist download).
@@ -354,7 +383,7 @@ public class PlaylistSyncService
                 }
                 
                 // If track is downloaded, add it to M3U
-                if (!string.IsNullOrEmpty(trackLocalPath) && IOFile.Exists(trackLocalPath))
+                if (!string.IsNullOrEmpty(trackLocalPath) && IOFile.Exists(trackLocalPath) && BelongsInPlaylistFile(trackLocalPath))
                 {
                     var relativePath = Path.GetRelativePath(_playlistDirectory, trackLocalPath);
                     relativePath = relativePath.Replace('\\', '/');

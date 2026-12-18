@@ -27,9 +27,7 @@ public class CacheCleanupService : BackgroundService
         _configuration = configuration;
         _subsonicSettings = subsonicSettings.Value;
         _logger = logger;
-
-        var audiobookSettings = configuration.GetSection(AudiobookSettings.SectionName).Get<AudiobookSettings>() ?? new AudiobookSettings();
-        _audiobooks = new AudiobookDetector(Options.Create(audiobookSettings));
+        _audiobooks = AudiobookDetector.FromConfiguration(configuration);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
