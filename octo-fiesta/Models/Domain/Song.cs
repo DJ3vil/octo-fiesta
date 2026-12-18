@@ -113,4 +113,7 @@ public class Song
     /// Album release type (album, single, ep, etc.)
     /// </summary>
     public string? ReleaseType { get; set; }
+
+    /// <summary>Shallow copy, so one field can be changed without touching a shared instance.</summary>
+    public Song ShallowCopy() => (Song)MemberwiseClone();
 }

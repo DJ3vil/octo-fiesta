@@ -257,6 +257,8 @@ builder.Services.AddHostedService<StartupValidationOrchestrator>();
 
 // Register cache cleanup service (only runs when StorageMode is Cache)
 builder.Services.AddHostedService<CacheCleanupService>();
+builder.Services.AddSingleton<octo_fiesta.Services.Audiobooks.AudiobookDownloader>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<octo_fiesta.Services.Audiobooks.AudiobookDownloader>());
 
 builder.Services.AddCors(options =>
 {
