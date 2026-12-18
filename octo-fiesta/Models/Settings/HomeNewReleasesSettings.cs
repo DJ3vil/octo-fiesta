@@ -16,6 +16,13 @@ public class HomeNewReleasesSettings
     /// <summary>Comma separated app names, as the apps send them in the c parameter. Empty (the default) turns the feature off.</summary>
     public string Clients { get; set; } = "";
 
+    /// <summary>
+    /// Comma separated app names that get the releases without the external mark, like library
+    /// albums: an app that leaves external albums out of its home rows (Narjo) then shows them.
+    /// Empty (the default) keeps the mark for every app.
+    /// </summary>
+    public string UnmarkedClients { get; set; } = "";
+
     /// <summary>Most releases kept per user.</summary>
     public int MaxReleases { get; set; } = 15;
 

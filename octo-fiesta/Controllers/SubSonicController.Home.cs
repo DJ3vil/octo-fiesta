@@ -43,9 +43,10 @@ public partial class SubsonicController
         // The whole library page stays: trimming to size would lose albums between two pages
         var format = parameters.GetValueOrDefault("f", "xml");
         var isJson = format == "json" || result.ContentType?.Contains("json") == true;
+        var unmarked = _homeNewReleases!.Unmarks(parameters.GetValueOrDefault("c"));
         var merged = isJson
-            ? AddAlbumsJson(result.Body, releases)
-            : AddAlbumsXml(result.Body, releases);
+            ? AddAlbumsJson(result.Body, releases, unmarked)
+            : AddAlbumsXml(result.Body, releases, unmarked);
 
         return merged ?? File(result.Body, result.ContentType ?? $"application/{format}");
     }
@@ -102,7 +103,7 @@ public partial class SubsonicController
     private static bool TryReadInt(string? value, out int number) =>
         int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out number);
 
-    private IActionResult? AddAlbumsJson(byte[] body, IReadOnlyList<Album> albums)
+    private IActionResult? AddAlbumsJson(byte[] body, IReadOnlyList<Album> albums, bool unmarked)
     {
         JsonNode? root;
         try
@@ -146,13 +147,19 @@ public partial class SubsonicController
 
         for (var i = 0; i < missing.Count; i++)
         {
-            entries.Insert(i, JsonSerializer.SerializeToNode(_responseBuilder.ConvertAlbumToJson(missing[i])));
+            var entry = JsonSerializer.SerializeToNode(_responseBuilder.ConvertAlbumToJson(missing[i]));
+            if (unmarked && entry is JsonObject album)
+            {
+                album.Remove("isExternal");
+            }
+
+            entries.Insert(i, entry);
         }
 
         return Content(root.ToJsonString(), "application/json; charset=utf-8");
     }
 
-    private IActionResult? AddAlbumsXml(byte[] body, IReadOnlyList<Album> albums)
+    private IActionResult? AddAlbumsXml(byte[] body, IReadOnlyList<Album> albums, bool unmarked)
     {
         XElement? root;
         try
@@ -184,7 +191,13 @@ public partial class SubsonicController
             root.Add(list);
         }
 
-        list.AddFirst(missing.Select(a => _responseBuilder.ConvertAlbumToXml(a, ns)));
+        var entries = missing.Select(a => _responseBuilder.ConvertAlbumToXml(a, ns)).ToList();
+        if (unmarked)
+        {
+            entries.ForEach(album => album.Attribute("isExternal")?.Remove());
+        }
+
+        list.AddFirst(entries);
         return new ContentResult { Content = root.Document!.ToString(), ContentType = "application/xml; charset=utf-8" };
     }
 

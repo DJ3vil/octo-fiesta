@@ -131,6 +131,46 @@ public class SubsonicControllerHomeTests : IDisposable
     }
 
     [Fact]
+    public async Task ByYear_UnmarkedClient_SendsReleasesLikeLibraryAlbums_Json()
+    {
+        _navidrome.Respond("rest/getAlbumList2", LibraryJson("lib-a"));
+
+        var result = await Controller(NarjoNewReleases, Service(unmarkedClients: "narjo")).GetAlbumList2();
+
+        var albums = Json(result).GetProperty("albumList2").GetProperty("album");
+        Assert.Equal(new[] { "ext-deezer-album-2", "ext-deezer-album-1", "lib-a" }, Ids(albums));
+        Assert.All(albums.EnumerateArray(), album => Assert.False(album.TryGetProperty("isExternal", out _)));
+        Assert.Equal("Newer Album", albums[0].GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task ByYear_UnmarkedClient_SendsReleasesLikeLibraryAlbums_Xml()
+    {
+        _navidrome.Respond("rest/getAlbumList2", _ => LibraryXml("lib-a"));
+
+        var result = await Controller("?u=dj3vil&c=Narjo&type=byYear&fromYear=2026&toYear=2026&size=500&offset=0",
+            Service(unmarkedClients: "Narjo")).GetAlbumList2();
+
+        var doc = XDocument.Parse(Assert.IsType<ContentResult>(result).Content!);
+        var albums = doc.Root!.Elements().Single(e => e.Name.LocalName == "albumList2").Elements().ToList();
+        Assert.Equal(new[] { "ext-deezer-album-2", "ext-deezer-album-1", "lib-a" }, albums.Select(a => a.Attribute("id")!.Value));
+        Assert.All(albums, album => Assert.Null(album.Attribute("isExternal")));
+    }
+
+    [Fact]
+    public async Task ByYear_ClientNotUnmarked_KeepsTheExternalMark()
+    {
+        _navidrome.Respond("rest/getAlbumList2", LibraryJson("lib-a"));
+
+        var result = await Controller("?u=dj3vil&c=Tempus&type=byYear&fromYear=2026&toYear=2026&size=500&offset=0&f=json",
+            Service(unmarkedClients: "Narjo")).GetAlbumList2();
+
+        var albums = Json(result).GetProperty("albumList2").GetProperty("album");
+        Assert.True(albums[0].GetProperty("isExternal").GetBoolean());
+        Assert.True(albums[1].GetProperty("isExternal").GetBoolean());
+    }
+
+    [Fact]
     public async Task ByYear_NoAlbumListInTheAnswer_AddsIt()
     {
         _navidrome.Respond("rest/getAlbumList2", """{"subsonic-response":{"status":"ok","version":"1.16.1"}}""");
@@ -316,9 +356,12 @@ public class SubsonicControllerHomeTests : IDisposable
             Release("3", "Last Year's Album", new DateOnly(2025, 12, 20))
         ]));
 
-    private HomeNewReleasesService Service()
+    private HomeNewReleasesService Service(string unmarkedClients = "")
     {
-        var settings = new HomeNewReleasesSettings { Users = "dj3vil, tggl", Clients = "Narjo,Tempus" };
+        var settings = new HomeNewReleasesSettings
+        {
+            Users = "dj3vil, tggl", Clients = "Narjo,Tempus", UnmarkedClients = unmarkedClients
+        };
         var listenBrainzSettings = new ListenBrainzSettings { ApiUrl = "http://lb" };
         var listenBrainz = new ListenBrainzClient(TidalTestFactory.HttpClientFactory(new TidalStubHandler()),
             Options.Create(listenBrainzSettings), NullLogger<ListenBrainzClient>.Instance);

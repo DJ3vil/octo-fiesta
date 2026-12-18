@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 using octo_fiesta.Models.Domain;
 using octo_fiesta.Models.Settings;
+using octo_fiesta.Services.Common;
 using octo_fiesta.Services.ListenBrainz;
 
 namespace octo_fiesta.Services.Home;
@@ -55,6 +56,9 @@ public sealed class HomeNewReleasesService : IDisposable
     public DateTime UtcNow => _time.GetUtcNow().UtcDateTime;
 
     public bool AppliesTo(string? user, string? client) => _settings.AppliesTo(user, client);
+
+    /// <summary>True when the app gets the releases without the external mark.</summary>
+    public bool Unmarks(string? client) => NameList.Contains(_settings.UnmarkedClients, client);
 
     /// <summary>
     /// Starts a background refresh of the requesting user's list when it is missing or stale.
