@@ -26,6 +26,13 @@ public class SearchSectionsSettings
     /// </summary>
     public int PlaylistSeconds { get; set; }
 
+    /// <summary>
+    /// Comma separated app names that are not told they talk through octo-fiesta:
+    /// getOpenSubsonicExtensions leaves the octoFiesta extension out for them, so they treat
+    /// provider items like library items. Works for every user. Empty (the default) changes nothing.
+    /// </summary>
+    public string HideProxyClients { get; set; } = "";
+
     /// <summary>True when both the user and the app are listed.</summary>
     public bool AppliesTo(string? user, string? client) =>
         NameList.Contains(Users, user) && NameList.Contains(Clients, client);

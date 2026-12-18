@@ -93,4 +93,63 @@ public class SubsonicControllerExtensionsTests
             Assert.All(extensions, e => Assert.Equal(1, Assert.Single(e.GetProperty("versions").EnumerateArray()).GetInt32()));
         }
     }
+
+    [Theory]
+    [InlineData("json", "Narjo", false)]
+    [InlineData("xml", "Narjo", false)]
+    [InlineData("json", "narjo", false)]
+    [InlineData("json", "Tempus", true)]
+    [InlineData("xml", "Tempus", true)]
+    [InlineData("json", null, true)]
+    public async Task ProxyStaysHiddenFromTheChosenApps(string format, string? client, bool advertised)
+    {
+        var body = format == "json"
+            ? """{"subsonic-response":{"status":"ok","openSubsonicExtensions":[{"name":"playbackReport","versions":[1]},{"name":"transcoding","versions":[1]}]}}"""
+            : """<subsonic-response xmlns="http://subsonic.org/restapi" status="ok"><openSubsonicExtensions name="playbackReport"><versions>1</versions></openSubsonicExtensions><openSubsonicExtensions name="transcoding"><versions>1</versions></openSubsonicExtensions></subsonic-response>""";
+        var sections = new SearchSectionsService(
+            Options.Create(new SearchSectionsSettings { HideProxyClients = "Narjo, Feishin" }), TimeProvider.System);
+        var controller = CreateController(body, $"application/{format}", sections);
+        controller.Request.QueryString = new QueryString(client == null ? $"?f={format}" : $"?f={format}&c={client}");
+
+        var result = Assert.IsType<FileContentResult>(await controller.GenericEndpoint("rest/getOpenSubsonicExtensions.view"));
+        var returned = Encoding.UTF8.GetString(result.FileContents);
+
+        var names = format == "xml"
+            ? XDocument.Parse(returned).Root!.Elements().Select(e => e.Attribute("name")?.Value).ToList()
+            : JsonDocument.Parse(returned).RootElement.GetProperty("subsonic-response")
+                .GetProperty("openSubsonicExtensions").EnumerateArray().Select(e => e.GetProperty("name").GetString()).ToList();
+        Assert.Equal(advertised ? new[] { "transcoding", "octoFiesta" } : new[] { "transcoding" }, names);
+    }
+
+    private static SubsonicController CreateController(string body, string mediaType, SearchSectionsService? sections)
+    {
+        var handler = new Mock<HttpMessageHandler>();
+        handler.Protected().Setup<Task<HttpResponseMessage>>(
+            "SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, mediaType)
+            });
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(x => x.CreateClient(It.IsAny<string>())).Returns(new HttpClient(handler.Object));
+        var settings = Options.Create(new SubsonicSettings { Url = "http://localhost:4533" });
+        var responseBuilder = new SubsonicResponseBuilder();
+        var lifetime = new Mock<IHostApplicationLifetime>();
+        lifetime.SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
+        var controller = new SubsonicController(
+            settings,
+            new Mock<IMusicMetadataService>().Object,
+            new Mock<ILocalLibraryService>().Object,
+            new Mock<IDownloadService>().Object,
+            new SubsonicRequestParser(),
+            responseBuilder,
+            new SubsonicModelMapper(responseBuilder, new Mock<ILogger<SubsonicModelMapper>>().Object),
+            new SubsonicProxyService(factory.Object, settings, new HttpContextAccessor()),
+            lifetime.Object,
+            new Mock<ILogger<SubsonicController>>().Object,
+            searchSections: sections);
+        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+        controller.Request.Method = HttpMethods.Get;
+        return controller;
+    }
 }

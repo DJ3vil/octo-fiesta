@@ -2,6 +2,7 @@ using System.Xml.Linq;
 using Microsoft.Extensions.Options;
 using octo_fiesta.Models.Settings;
 using octo_fiesta.Models.Subsonic;
+using octo_fiesta.Services.Common;
 
 namespace octo_fiesta.Services.Subsonic;
 
@@ -29,6 +30,9 @@ public class SearchSectionsService
     /// <summary>True when this user's app shows provider hits in its normal sections.</summary>
     public bool InlinesExternal(string? user, string? client) =>
         _settings.AppliesTo(user, client) && _settings.InlineExternal;
+
+    /// <summary>True when this app is not told that it talks through octo-fiesta.</summary>
+    public bool HidesProxyFrom(string? client) => NameList.Contains(_settings.HideProxyClients, client);
 
     /// <summary>True when this user's app lists the provider playlists of a search with its playlists.</summary>
     public bool KeepsPlaylists(string? user, string? client) =>

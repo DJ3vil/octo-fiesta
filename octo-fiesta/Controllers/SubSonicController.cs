@@ -2609,6 +2609,8 @@ public partial class SubsonicController : ControllerBase
             if (endpoint.Equals("rest/getOpenSubsonicExtensions", StringComparison.OrdinalIgnoreCase) ||
                 endpoint.Equals("rest/getOpenSubsonicExtensions.view", StringComparison.OrdinalIgnoreCase))
             {
+                // Apps the proxy is hidden from see a plain Subsonic server
+                var advertise = _searchSections?.HidesProxyFrom(parameters.GetValueOrDefault("c")) != true;
                 var isJsonp = contentType.Contains("javascript", StringComparison.OrdinalIgnoreCase) ||
                     contentType.Contains("jsonp", StringComparison.OrdinalIgnoreCase);
                 if (isJsonp || contentType.Contains("json", StringComparison.OrdinalIgnoreCase))
@@ -2644,11 +2646,14 @@ public partial class SubsonicController : ControllerBase
                             }
                         }
 
-                        extensions.Add(new JsonObject
+                        if (advertise)
                         {
-                            ["name"] = ProxyExtensionName,
-                            ["versions"] = new JsonArray(ProxyExtensionVersion)
-                        });
+                            extensions.Add(new JsonObject
+                            {
+                                ["name"] = ProxyExtensionName,
+                                ["versions"] = new JsonArray(ProxyExtensionVersion)
+                            });
+                        }
                     }
                     var filteredBody = body[..jsonStart] + response.ToJsonString() + body[jsonEnd..];
                     return File(Encoding.UTF8.GetBytes(filteredBody), contentType);
@@ -2657,7 +2662,7 @@ public partial class SubsonicController : ControllerBase
                 var xml = XDocument.Parse(Encoding.UTF8.GetString(result.Body));
                 xml.Root?.Elements().Where(e => e.Name.LocalName == "openSubsonicExtensions" &&
                     (string?)e.Attribute("name") is "playbackReport" or ProxyExtensionName).Remove();
-                if (xml.Root != null)
+                if (xml.Root != null && advertise)
                 {
                     var ns = xml.Root.Name.Namespace;
                     xml.Root.Add(new XElement(ns + "openSubsonicExtensions",
