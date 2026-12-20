@@ -963,6 +963,11 @@ public class DeezerMetadataService : IMusicMetadataService
                         
                         foreach (var track in pageTracks.EnumerateArray())
                         {
+                            if (IsUserUpload(track))
+                            {
+                                continue;
+                            }
+
                             // For playlists, use the track's own artist (not a single album artist)
                             var song = ParseDeezerTrack(track);
 
@@ -991,6 +996,11 @@ public class DeezerMetadataService : IMusicMetadataService
             {
                 foreach (var track in tracksData.EnumerateArray())
                 {
+                    if (IsUserUpload(track))
+                    {
+                        continue;
+                    }
+
                     var song = ParseDeezerTrack(track);
                     song.Album = playlistName;
 
@@ -1077,6 +1087,13 @@ public class DeezerMetadataService : IMusicMetadataService
     /// </summary>
     /// <param name="song">The song to check</param>
     /// <returns>True if the song should be included, false otherwise</returns>
+    /// <summary>
+    /// A file a playlist's creator uploaded: Deezer gives it a negative id and no artist or album
+    /// id. It cannot be played, and parsing it would fail.
+    /// </summary>
+    private static bool IsUserUpload(JsonElement track) =>
+        track.TryGetProperty("id", out var id) && id.TryGetInt64(out var value) && value < 0;
+
     private bool ShouldIncludeSong(Song song)
     {
         // If no explicit content info, include the song

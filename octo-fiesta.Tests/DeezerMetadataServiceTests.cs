@@ -1129,6 +1129,32 @@ public class DeezerMetadataServiceTests
     }
 
     [Fact]
+    public async Task GetPlaylistTracksAsync_SkipsAUsersOwnUploadAndKeepsTheRest()
+    {
+        // A playlist may hold a file its creator uploaded: negative id, artist without id,
+        // album id 0. It cannot be played, and it used to empty the whole playlist.
+        const string deezerResponse = """
+            {"tracks":{"data":[
+              {"id":4468146002,"readable":true,"title":"Starting From Zero","duration":200,
+               "artist":{"id":1234,"name":"Justice"},
+               "album":{"id":888,"title":"Grand Theft Auto VI: Original Score","cover_medium":"https://example.com/c.jpg"}},
+              {"id":-3180193023,"readable":false,"title":"Gone Fishing","duration":211,"isrc":"",
+               "artist":{"name":"Woody Jackson","tracklist":"","type":"artist"},
+               "album":{"id":0,"title":"Grand Theft Auto VI (Original Soundtrack)","md5_image":"","tracklist":"","type":"album"}},
+              {"id":4468146012,"readable":true,"title":"Prologue","duration":180,
+               "artist":{"id":1234,"name":"Justice"},
+               "album":{"id":888,"title":"Grand Theft Auto VI: Original Score","cover_medium":"https://example.com/c.jpg"}}
+            ]}}
+            """;
+        SetupHttpResponse(deezerResponse);
+
+        var result = await _service.GetPlaylistTracksAsync("deezer", "16115863623");
+
+        Assert.Equal(new[] { "Starting From Zero", "Prologue" }, result.Select(s => s.Title));
+        Assert.Equal(new int?[] { 1, 2 }, result.Select(s => s.Track));
+    }
+
+    [Fact]
     public async Task GetPlaylistTracksAsync_WithWrongProvider_ReturnsEmptyList()
     {
         // Act
