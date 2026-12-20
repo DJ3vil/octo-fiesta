@@ -331,6 +331,64 @@ public class SubsonicControllerSearchSectionsTests
         Assert.Equal("ext-deezer-playlist-77", witcher.Attribute("coverArt")!.Value);
     }
 
+    private SearchSectionsService NamedPlaylists(bool namesWithQuery = true) =>
+        new(Options.Create(new SearchSectionsSettings
+        {
+            Users = "dj3vil", Clients = "Narjo", PlaylistSeconds = 10, PlaylistNamesWithQuery = namesWithQuery
+        }), _time);
+
+    /// <summary>The provider playlist as getPlaylists lists it after a search for <paramref name="query"/> found it.</summary>
+    private static async Task<JsonElement> DeezerPlaylist(SearchSectionsService service, ExternalPlaylist found, string query)
+    {
+        var metadata = Metadata(() => Task.FromResult(new List<ExternalPlaylist> { found }));
+        await CreateController($"?query={Uri.EscapeDataString(query)}&f=json&u=dj3vil&p=secret&c=Narjo", service, xml: false, metadata).Search3();
+        var playlists = JsonPlaylists(await GetPlaylists(service, OwnPlaylists));
+        return playlists.Single(p => p.GetProperty("id").GetString() == found.Id);
+    }
+
+    private static async Task<string?> DeezerPlaylistName(SearchSectionsService service, ExternalPlaylist found, string query) =>
+        (await DeezerPlaylist(service, found, query)).GetProperty("name").GetString();
+
+    [Fact]
+    public async Task GetPlaylists_NamesWithQuery_AppendsTheSearchText()
+    {
+        // The app hides playlists whose name lacks the search text
+        var found = Witcher(name: "The Chamber 106.6 | GTA VI (Official Playlist)");
+
+        Assert.Equal("The Chamber 106.6 | GTA VI (Official Playlist) · GTA 6 Official",
+            await DeezerPlaylistName(NamedPlaylists(), found, " GTA 6 Official "));
+        // The found playlist itself keeps its name, also for the next search
+        Assert.Equal("The Chamber 106.6 | GTA VI (Official Playlist)", found.Name);
+    }
+
+    [Fact]
+    public async Task GetPlaylists_NamesWithQuery_NameWithTheSearchText_StaysAsIs()
+    {
+        Assert.Equal("Flash FM | GTA 6 (Playlist Officielle)",
+            await DeezerPlaylistName(NamedPlaylists(), Witcher(name: "Flash FM | GTA 6 (Playlist Officielle)"), "gta 6"));
+    }
+
+    [Fact]
+    public async Task GetPlaylists_NamesWithQueryOff_KeepsTheName()
+    {
+        Assert.Equal("The Chamber 106.6 | GTA VI (Official Playlist)",
+            await DeezerPlaylistName(NamedPlaylists(namesWithQuery: false),
+                Witcher(name: "The Chamber 106.6 | GTA VI (Official Playlist)"), "GTA 6 Official"));
+    }
+
+    [Fact]
+    public async Task GetPlaylists_NamesWithQuery_KeepsEverythingButTheName()
+    {
+        var witcher = await DeezerPlaylist(NamedPlaylists(), Witcher(name: "Official GTA 6 Radio"), "GTA 6 Official");
+
+        Assert.Equal("ext-deezer-playlist-77", witcher.GetProperty("id").GetString());
+        Assert.Equal("Official GTA 6 Radio · GTA 6 Official", witcher.GetProperty("name").GetString());
+        Assert.Equal("Deezer Herik", witcher.GetProperty("owner").GetString());
+        Assert.Equal(112, witcher.GetProperty("songCount").GetInt32());
+        Assert.Equal(6000, witcher.GetProperty("duration").GetInt32());
+        Assert.Equal("ext-deezer-playlist-77", witcher.GetProperty("coverArt").GetString());
+    }
+
     [Fact]
     public async Task GetPlaylists_Twice_SecondHasNoDeezerPlaylists()
     {

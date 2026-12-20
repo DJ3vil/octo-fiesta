@@ -1570,7 +1570,7 @@ public partial class SubsonicController : ControllerBase
         // Kept for getPlaylists, these playlists are left out of the albums
         if (pending != null)
         {
-            pending.Complete(playlistResult);
+            pending.Complete(playlistResult, parameters.GetValueOrDefault("query"));
             playlistResult = new List<ExternalPlaylist>();
         }
 

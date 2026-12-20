@@ -27,6 +27,12 @@ public class SearchSectionsSettings
     public int PlaylistSeconds { get; set; }
 
     /// <summary>
+    /// When true, getPlaylists appends the search text to the name of each provider playlist whose
+    /// name lacks it, for apps that filter their playlists by the search text. Needs PlaylistSeconds.
+    /// </summary>
+    public bool PlaylistNamesWithQuery { get; set; }
+
+    /// <summary>
     /// Comma separated app names that are not told they talk through octo-fiesta:
     /// getOpenSubsonicExtensions leaves the octoFiesta extension out for them, so they treat
     /// provider items like library items. Works for every user. Empty (the default) changes nothing.

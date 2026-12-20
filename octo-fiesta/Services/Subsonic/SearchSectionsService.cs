@@ -179,6 +179,38 @@ public class SearchSectionsService
         search.Release();
     }
 
+    /// <summary>
+    /// With <see cref="SearchSectionsSettings.PlaylistNamesWithQuery"/> on, each playlist whose name
+    /// lacks the search text is replaced by a copy with the text appended. The found playlists
+    /// themselves are left as they are.
+    /// </summary>
+    private IReadOnlyList<ExternalPlaylist> NamedFor(IReadOnlyList<ExternalPlaylist> playlists, string? query)
+    {
+        var text = query?.Trim();
+        if (!_settings.PlaylistNamesWithQuery || string.IsNullOrEmpty(text))
+        {
+            return playlists;
+        }
+
+        return playlists
+            .Select(p => p.Name.Contains(text, StringComparison.OrdinalIgnoreCase) ? p : WithName(p, $"{p.Name} · {text}"))
+            .ToList();
+    }
+
+    private static ExternalPlaylist WithName(ExternalPlaylist playlist, string name) => new()
+    {
+        Id = playlist.Id,
+        Name = name,
+        Description = playlist.Description,
+        CuratorName = playlist.CuratorName,
+        Provider = playlist.Provider,
+        ExternalId = playlist.ExternalId,
+        TrackCount = playlist.TrackCount,
+        Duration = playlist.Duration,
+        CoverUrl = playlist.CoverUrl,
+        CreatedDate = playlist.CreatedDate
+    };
+
     /// <summary>Forgets playlists kept longer than the window and slots with nothing left. Call under the lock.</summary>
     private void Prune(DateTimeOffset now)
     {
@@ -238,8 +270,12 @@ public class SearchSectionsService
         /// <summary>Set under the owner's lock; only the first Complete or Dispose counts.</summary>
         internal bool Finished { get; set; }
 
-        /// <summary>Keeps the playlists the search found for the next getPlaylists of the same user and app.</summary>
-        public void Complete(IReadOnlyList<ExternalPlaylist> playlists) => _owner.Finish(this, playlists);
+        /// <summary>
+        /// Keeps the playlists the search for <paramref name="query"/> found for the next getPlaylists
+        /// of the same user and app.
+        /// </summary>
+        public void Complete(IReadOnlyList<ExternalPlaylist> playlists, string? query = null) =>
+            _owner.Finish(this, _owner.NamedFor(playlists, query));
 
         public void Dispose() => _owner.Finish(this, null);
 
